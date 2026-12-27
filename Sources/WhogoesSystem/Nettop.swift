@@ -43,23 +43,34 @@ final class Nettop: Sendable {
     state.withLock { $0.running = number }
     let output = pipe.fileHandleForReading
     Thread.detachNewThread { [self] in
-      // One that hangs is ended, and what it wrote is not believed.
-      let alarm = DispatchWorkItem { if process.isRunning { kill(number, SIGKILL) } }
-      DispatchQueue.global().asyncAfter(deadline: .now() + Self.patience, execute: alarm)
-      let data = (try? output.read(upToCount: Self.most)) ?? Data()
-      process.waitUntilExit()
-      alarm.cancel()
-      let isWhole = process.terminationReason == .exit && process.terminationStatus == 0
-      let sample = state.withLock { state in
-        state.running = nil
-        for line in data.split(separator: UInt8(ascii: "\n")) where isWhole {
-          state.reader.read(String(decoding: line, as: UTF8.self))
-        }
-        return state.reader.finish()
+      // Without a pool of its own the thread leaves the process and its pipe behind, open files included.
+      let sample = autoreleasepool {
+        defer { try? output.close() }
+        return read(output, of: process)
       }
       tell(sample)
     }
     return true
+  }
+
+  private func read(_ output: FileHandle, of process: Process) -> NettopReader.Sample? {
+    // One that hangs is ended, and what it wrote is not believed.
+    let number = process.processIdentifier
+    let alarm = DispatchWorkItem { [weak process] in
+      if process?.isRunning == true { kill(number, SIGKILL) }
+    }
+    DispatchQueue.global().asyncAfter(deadline: .now() + Self.patience, execute: alarm)
+    let data = (try? output.read(upToCount: Self.most)) ?? Data()
+    process.waitUntilExit()
+    alarm.cancel()
+    let isWhole = process.terminationReason == .exit && process.terminationStatus == 0
+    return state.withLock { state in
+      state.running = nil
+      for line in data.split(separator: UInt8(ascii: "\n")) where isWhole {
+        state.reader.read(String(decoding: line, as: UTF8.self))
+      }
+      return state.reader.finish()
+    }
   }
 
   func stop() {

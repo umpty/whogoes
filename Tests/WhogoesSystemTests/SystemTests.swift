@@ -169,6 +169,23 @@ struct SystemTests {
     #expect(sight == .everything)
   }
 
+  /// Each look starts a program and reads its pipe. Files that stay open would add up for as long as whogoes runs.
+  @Test func looking_again_and_again_leaves_no_file_open() async throws {
+    func open() -> Int { (0..<4096).count { fcntl($0, F_GETFD) != -1 } }
+    let watcher = Watcher()
+    await watcher.start()
+    let start = Date()
+    var counts: [Int] = []
+    for round in 1...12 {
+      // The clock that the watcher is told runs ahead, so every call is a new look.
+      _ = await watcher.take(at: start + Double(round) * 6)
+      try await Task.sleep(for: .milliseconds(700))
+      counts.append(open())
+    }
+    await watcher.stop()
+    #expect((counts.last ?? 0) - (counts.first ?? 0) <= 3, "\(counts)")
+  }
+
   @Test func our_own_process_can_be_looked_up() {
     let own = ProcessInfo.processInfo.processIdentifier
     #expect(Processes.path(of: own) != nil)
