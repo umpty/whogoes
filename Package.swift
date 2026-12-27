@@ -59,7 +59,7 @@ let package = Package(
     .executableTarget(
       name: "WhogoesApp",
       dependencies: [
-        "WhogoesCore", "WhogoesInterface", "WhogoesStorage", "WhogoesSystem",
+        "WhogoesCore", "WhogoesGuard", "WhogoesInterface", "WhogoesStorage", "WhogoesSystem",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
         .product(name: "SystemPackage", package: "swift-system"),
       ],

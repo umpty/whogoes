@@ -18,7 +18,10 @@ struct Command: AsyncParsableCommand {
       Exit codes: 0 success, 1 failure, 2 wrong usage.
       """,
     version: "0.1.0",
-    subcommands: [Programs.self, Connections.self, Watch.self]
+    subcommands: [
+      Programs.self, Connections.self, Watch.self, Block.self, Allow.self, Unblock.self, Rules.self,
+      Lists.self, On.self, Off.self, Status.self,
+    ]
   )
 
   static func start() async {
