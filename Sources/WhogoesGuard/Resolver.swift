@@ -1,5 +1,5 @@
 import Darwin
-package import Foundation
+import Foundation
 import Synchronization
 package import WhogoesCore
 

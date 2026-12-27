@@ -43,7 +43,8 @@ package enum PacketFilter {
     let what = transport.map { " proto \($0.rawValue)" } ?? ""
     let range =
       ports == .all
-      ? "" : ports.first == ports.last ? " port \(ports.first)" : " port \(ports.first):\(ports.last)"
+      ? ""
+      : ports.first == ports.last ? " port \(ports.first)" : " port \(ports.first):\(ports.last)"
     return "block return out quick on ! lo0\(what) from any to <\(table)>\(range)\n"
   }
 }

@@ -12,7 +12,8 @@ struct RuleTests {
   }
 
   private func contact(
-    _ address: String? = nil, host: String? = nil, _ port: UInt16 = 443, _ transport: Transport = .tcp
+    _ address: String? = nil, host: String? = nil, _ port: UInt16 = 443,
+    _ transport: Transport = .tcp
   ) -> Contact {
     Contact(
       address: address.flatMap { Address($0) }, host: host.flatMap { Domain($0) }, port: port,
@@ -45,7 +46,8 @@ struct RuleTests {
   }
 
   @Test func a_list_is_weaker_than_any_rule() throws {
-    let list = Blocklist("203.0.113.0/28\n203.0.113.200\n198.51.100.9\nads.example.com\ntrack.example.net")
+    let list = Blocklist(
+      "203.0.113.0/28\n203.0.113.200\n198.51.100.9\nads.example.com\ntrack.example.net")
     let made = Enforcement(
       rules: [try rule(.allow, "203.0.113.0/24"), try rule(.allow, "example.com")], list: list)
     #expect(!made.blocks(contact("203.0.113.3")))
@@ -84,12 +86,15 @@ struct RuleTests {
             ? .all : try #require(Ports(ports.randomElement(using: &random) ?? "80")),
           transport: [nil, nil, .tcp, .udp].randomElement(using: &random) ?? nil)
       }
-      let listed = [try #require(Network(address(), length: 28)), try #require(Network(address(), length: 32))]
+      let listed = [
+        try #require(Network(address(), length: 28)), try #require(Network(address(), length: 32)),
+      ]
       let made = Enforcement(
         rules: rules, list: Blocklist(listed.map(\.description).joined(separator: "\n")))
       for _ in 0..<40 {
         let contact = Contact(
-          address: address(), port: [0, 80, 399, 400, 443, 500, 501, 9000, 9001, 65535]
+          address: address(),
+          port: [0, 80, 399, 400, 443, 500, 501, 9000, 9001, 65535]
             .randomElement(using: &random) ?? 1,
           transport: Bool.random(using: &random) ? .tcp : .udp)
         let strongest = rules.filter { $0.matches(contact) }
@@ -189,7 +194,8 @@ struct BlocklistTests {
   /// Each of these would leave a Mac without a network.
   @Test(arguments: [
     "0.0.0.0/0", "::/0", "0.0.0.0/1", "com", "||net^", "127.0.0.1", "192.168.0.0/16", "192.168.1.1",
-    "10.0.0.0/7", "fe80::/10", "224.0.0.0/4", "::1", "2000::/3", "255.255.255.255", "100.100.100.100",
+    "10.0.0.0/7", "fe80::/10", "224.0.0.0/4", "::1", "2000::/3", "255.255.255.255",
+    "100.100.100.100",
     "||example.com^$third-party", "203.0.113.1 example.com", "<html><head>", "example..com",
   ])
   func a_list_cannot_block_what_a_mac_needs(_ line: String) {
@@ -203,7 +209,9 @@ struct BlocklistTests {
       #expect(Domain(text) != nil, "\(text)")
     }
     let long = String(repeating: "a", count: 64)
-    for text in ["", ".", "a..b", "-a.b", "a-.b", "a b", "b\u{fc}cher.example", "\(long).com", "1.2.3", "a.b/"] {
+    for text in [
+      "", ".", "a..b", "-a.b", "a-.b", "a b", "b\u{fc}cher.example", "\(long).com", "1.2.3", "a.b/",
+    ] {
       #expect(Domain(text) == nil, "\(text)")
     }
   }

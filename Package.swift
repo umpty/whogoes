@@ -21,10 +21,6 @@ let package = Package(
       name: "whogoes",
       targets: ["WhogoesApp"]
     ),
-    .executable(
-      name: "whogoes-helper",
-      targets: ["WhogoesHelper"]
-    ),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
@@ -38,11 +34,6 @@ let package = Package(
     .target(
       name: "WhogoesGuard",
       dependencies: ["WhogoesCore"],
-      swiftSettings: settings
-    ),
-    .executableTarget(
-      name: "WhogoesHelper",
-      dependencies: ["WhogoesCore", "WhogoesGuard"],
       swiftSettings: settings
     ),
     .target(
@@ -76,7 +67,7 @@ let package = Package(
     ),
     .testTarget(
       name: "WhogoesGuardTests",
-      dependencies: ["WhogoesCore", "WhogoesGuard", "WhogoesHelper"],
+      dependencies: ["WhogoesCore", "WhogoesGuard"],
       swiftSettings: settings
     ),
     .testTarget(

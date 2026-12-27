@@ -49,7 +49,11 @@ package struct Blocklist: Sendable, Equatable {
       name = name.dropLast()
     }
     if name.hasPrefix("*.") { name = name.dropFirst(2) }
-    if let network = Network(name) { add(network) } else if !Self.isLocal(name) { add(domain: name) }
+    if let network = Network(name) {
+      add(network)
+    } else if !Self.isLocal(name) {
+      add(domain: name)
+    }
   }
 
   private static func isLocal(_ name: Substring) -> Bool {

@@ -30,7 +30,8 @@ struct DomainMessageTests {
   }
 
   @Test func a_refusal_is_an_answer_to_the_question() throws {
-    let message = try #require(DomainMessage(question("ads.example.com") + [0, 0, 41, 4, 0, 0, 0, 0, 0, 0, 0]))
+    let message = try #require(
+      DomainMessage(question("ads.example.com") + [0, 0, 41, 4, 0, 0, 0, 0, 0, 0, 0]))
     let refused = try #require(DomainMessage(message.refused(.missing)))
     #expect(refused.answers(message))
     #expect(refused.bytes[3] & 0x0f == 3)
@@ -43,7 +44,8 @@ struct DomainMessageTests {
       "www.example.com",
       [
         record(5, [7] + Array("tracker".utf8) + [0xc0, 16]), record(1, [203, 0, 113, 9]),
-        record(28, [0x20, 1, 0xd, 0xb8] + [UInt8](repeating: 0, count: 11) + [1]), record(1, [1, 2]),
+        record(28, [0x20, 1, 0xd, 0xb8] + [UInt8](repeating: 0, count: 11) + [1]),
+        record(1, [1, 2]),
       ])
     let message = try #require(DomainMessage(bytes))
     #expect(message.answers.addresses.map(\.description) == ["203.0.113.9", "2001:db8::1"])
@@ -71,7 +73,8 @@ struct DomainMessageTests {
     for _ in 0..<50_000 {
       var bytes = Array(good.prefix(Int.random(in: 0...good.count, using: &random)))
       for _ in 0..<Int.random(in: 0...4, using: &random) where !bytes.isEmpty {
-        bytes[Int.random(in: 0..<bytes.count, using: &random)] = UInt8.random(in: 0...255, using: &random)
+        bytes[Int.random(in: 0..<bytes.count, using: &random)] = UInt8.random(
+          in: 0...255, using: &random)
       }
       guard let message = DomainMessage(bytes) else { continue }
       read += 1

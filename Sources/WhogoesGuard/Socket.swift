@@ -1,4 +1,4 @@
-import Darwin
+package import Darwin
 import Foundation
 package import WhogoesCore
 
@@ -93,7 +93,7 @@ package final class Socket: Sendable {
 
   private func use(_ place: Place, _ call: (UnsafePointer<sockaddr>, socklen_t) -> Int32) -> Int32 {
     // SAFETY: the bytes are those of a sockaddr with its length in front, and the call copies them.
-    unsafe place.bytes.withUnsafeBytes { bytes in
+    place.bytes.withUnsafeBytes { bytes in
       guard let start = bytes.baseAddress else { return -1 }
       return unsafe call(start.assumingMemoryBound(to: sockaddr.self), socklen_t(bytes.count))
     }
@@ -119,7 +119,7 @@ package final class Socket: Sendable {
     var bytes = [UInt8](repeating: 0, count: 128)
     var length = socklen_t(bytes.count)
     // SAFETY: the length is that of the buffer.
-    let code = unsafe bytes.withUnsafeMutableBytes { buffer in
+    let code = bytes.withUnsafeMutableBytes { buffer in
       guard let start = buffer.baseAddress else { return Int32(-1) }
       return unsafe getsockname(
         descriptor, start.assumingMemoryBound(to: sockaddr.self), &length)
@@ -129,7 +129,7 @@ package final class Socket: Sendable {
 
   package func accept() throws -> Socket {
     // SAFETY: the address of the other side is not asked for.
-    let accepted = unsafe Darwin.accept(descriptor, nil, nil)
+    let accepted = Darwin.accept(descriptor, nil, nil)
     guard accepted >= 0 else { throw SystemError("accept") }
     return Socket(owning: accepted)
   }
@@ -164,7 +164,7 @@ package final class Socket: Sendable {
     var place = [UInt8](repeating: 0, count: 128)
     var length = socklen_t(place.count)
     // SAFETY: the lengths are those of the buffers.
-    let count = unsafe place.withUnsafeMutableBytes { buffer -> Int in
+    let count = place.withUnsafeMutableBytes { buffer -> Int in
       guard let start = buffer.baseAddress else { return -1 }
       return unsafe recvfrom(
         descriptor, &bytes, DomainMessage.most, 0, start.assumingMemoryBound(to: sockaddr.self),
@@ -185,7 +185,7 @@ package final class Socket: Sendable {
     var sent = 0
     while sent < bytes.count {
       // SAFETY: the pointer and the number stay inside of the array.
-      let count = unsafe bytes.withUnsafeBytes { buffer in
+      let count = bytes.withUnsafeBytes { buffer in
         unsafe Darwin.send(
           descriptor, buffer.baseAddress?.advanced(by: sent), bytes.count - sent, 0)
       }
