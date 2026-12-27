@@ -8,7 +8,7 @@ Not released yet.
 
 ## Install and update
 
-Needs macOS 15 or newer. Open the disk image and drag Whogoes to Applications. To update, quit Whogoes first and do the same.
+Needs macOS 15 or newer. Open the disk image and drag whogoes to Applications. To update, quit whogoes first and do the same.
 
 The application is not signed with an Apple certificate. When the disk image was downloaded with a browser, macOS refuses the first start: open System Settings, Privacy & Security, and click Open Anyway.
 
@@ -16,13 +16,23 @@ It needs no administrator and no permission.
 
 ## Usage
 
-Whogoes sits in the menu bar. Click it for the busiest programs of today. Open whogoes shows all of them, with everybody they talked to:
+whogoes sits in the menu bar. Click it for the busiest programs of today. Open whogoes shows all of them, with everybody they talked to:
 
 - Choose a program on the left to see only its connections.
 - Search for a program, a path, an address or a port. Several words all have to match.
 - Today, 7 Days, 30 Days and All choose the time. The columns sort.
-- A triangle means that no developer known to Apple signed the program.
-- Via names the other program that has a part in it: the terminal that started a command, or the service of macOS that loads the pages of an application.
+- Via names the other program that has a part in it: the terminal that started a command, the interpreter of a script, or the service of macOS that loads the pages of an application.
+
+Above the connections of a program stands who signed it:
+
+| | |
+|---|---|
+| Apple, App Store, or the name of a company | The signature was checked, and leads to Apple |
+| Homebrew | It lies where Homebrew puts programs and has a receipt. That is a place and no proof |
+| Not signed | Nobody that can be checked, as with own programs and scripts |
+| Signature unknown | It could not be read, because the program or its file was gone |
+
+A triangle means that something is wrong: the program was changed after it was signed, or another one signs what is now in the same place. Whether Apple withdrew a certificate is not asked, because that would need the network.
 
 | Keys | |
 |---|---|
@@ -34,7 +44,7 @@ Whogoes sits in the menu bar. Click it for the busiest programs of today. Open w
 ### Command line
 
 ```sh
-alias whogoes=/Applications/Whogoes.app/Contents/MacOS/whogoes
+alias whogoes=/Applications/whogoes.app/Contents/MacOS/whogoes
 whogoes programs --since 7d
 whogoes connections --search "curl 443"
 whogoes watch
@@ -46,18 +56,19 @@ whogoes watch
 
 - It does not block anything yet. It shows.
 - Connections of your own programs are seen at once and counted to the last byte, also when they last a moment.
-- Programs of the system and of other users are read every five seconds from `nettop`, a part of macOS. A connection of theirs that is shorter can be missed, and what it carried after the last look is not counted.
+- Programs of the system and of other users are looked at with `nettop`, a part of macOS: every five seconds while whogoes is open, every ten seconds otherwise. A connection of theirs that is shorter can be missed, and what it carried after the last look is not counted.
 - Addresses, not names. macOS does not tell which name a program asked for.
 - A program that sends to many addresses from one socket, as DNS does, is shown with an unknown address.
 - An amount that macOS does not tell is shown as unknown, not as zero.
 - Amounts are what whogoes counted while it ran. What stays inside this Mac is left out.
-- A program that belongs to an application counts as that application.
+- A program that belongs to an application counts as that application, unless somebody else signed it. A script counts as itself, when its file can be found.
+- The speed is the mean of the last five seconds. The window shows the last 2,000 connections and says how many there are. A search and the command find all of them.
 
 ## Configuration
 
 Settings has: open at login, the speed in the menu bar, how long the history is kept (30 days, 90 days or a year), and a button that deletes it.
 
-The history lies in `~/Library/Application Support/Whogoes`, readable by you only. Time Machine leaves it out. Whogoes itself never opens a connection.
+The history lies in `~/Library/Application Support/Whogoes`, readable by you only. Time Machine leaves it out. whogoes itself never opens a connection.
 
 ## Development
 

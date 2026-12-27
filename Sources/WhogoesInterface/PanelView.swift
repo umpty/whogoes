@@ -68,6 +68,7 @@ package struct PanelView: View {
         }
       }
       .padding(Theme.Space.small)
+      .onHover { monitor.isPointed = $0 }
     }
   }
 }
@@ -83,7 +84,7 @@ private struct PanelRow: View {
     Button(action: open) {
       HStack(spacing: Theme.Space.small) {
         ProgramIcon(program: row.program, size: Theme.Size.icon, actions: actions)
-        ProgramName(program: row.program)
+        ProgramName(row: row)
         Spacer(minLength: Theme.Space.small)
         Text(words.total(row.total)).font(Theme.smallFigures).foregroundStyle(.secondary)
       }

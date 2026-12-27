@@ -14,7 +14,14 @@ actor Script: Watching {
 
   func start() { starts += 1 }
   func stop() { stops += 1 }
+  private(set) var takes = 0
+
   func take(at date: Date) -> Watched {
+    takes += 1
+    return next()
+  }
+
+  private func next() -> Watched {
     watched.isEmpty ? Watched(sight: .everything) : watched.removeFirst()
   }
 }
@@ -42,7 +49,7 @@ enum Made {
   static let words = Words(
     locale: Locale(identifier: "en_US_POSIX"), calendar: calendar, now: { noon })
 
-  static func program(_ name: String, _ signer: Signer = .team("ABCDE12345")) -> Program {
+  static func program(_ name: String, _ signer: Signer = .developer(team: "ABCDE12345", name: "Example Works")) -> Program {
     Program(
       name: name, path: "/Applications/\(name).app", signer: signer, identifier: "example.\(name)")
   }
@@ -70,7 +77,7 @@ enum Made {
       via: "com.example.network"),
     entry(program("Tidemark Browser"), "2001:db8::51", 4_300_000, 210_000, before: 3600),
     entry(program("timekeeper", .apple), "192.0.2.123", 4_800, 4_800, port: 123, transport: .udp),
-    entry(program("updater-helper", .nobody), "192.0.2.200", 120_000, 88_000_000, port: 8443),
+    entry(program("updater-helper", .broken), "192.0.2.200", 120_000, 88_000_000, port: 8443),
     entry(program("Songbird Station"), "203.0.113.140", 312_000_000, 1_200_000, before: 9000),
     entry(program("lookupd", .apple), nil, 730_000, 410_000, port: 0, transport: .udp),
     entry(
@@ -111,7 +118,8 @@ enum Made {
         Watched(sight: .starting), Watched(entries: entries, open: open, sight: sight),
       ]), history: try History(file: file()), calendar: calendar)
     await monitor.tick(at: noon - 2)
-    monitor.viewers = 1
+    monitor.show(.panel)
+    monitor.show(.window)
     await monitor.tick(at: noon)
     return monitor
   }

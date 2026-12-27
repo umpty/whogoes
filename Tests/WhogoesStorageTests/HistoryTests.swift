@@ -54,6 +54,16 @@ struct HistoryTests {
     #expect(try await history.programs(since: noon + 3600).isEmpty)
   }
 
+  @Test func a_limit_keeps_the_last_ones_and_the_count_says_how_many_there_are() async throws {
+    let history = try History(file: file)
+    try await history.record(
+      (1...9).map { entry("Letters", "203.0.113.\($0)", 1, at: noon + Double($0)) })
+    let peers = try await history.peers(limit: 2)
+    #expect(peers.map(\.peer.address?.description) == ["203.0.113.9", "203.0.113.8"])
+    #expect(try await history.peerCount() == 9)
+    #expect(try await history.peerCount(search: "113.4") == 1)
+  }
+
   @Test func finds_programs_addresses_and_ports() async throws {
     let history = try History(file: file)
     try await history.record([
@@ -114,6 +124,82 @@ struct HistoryTests {
     let reader = try History(file: file, isReadOnly: true)
     #expect(try await reader.programs().count == 1)
     await #expect(throws: StorageError.self) { try await reader.removeAll() }
+  }
+
+  private func signed(_ signer: Signer, _ identifier: String? = "example.letters") -> Entry {
+    let program = Program(
+      name: "Letters", path: "/Applications/Letters.app", signer: signer, identifier: identifier)
+    return Entry(
+      program: program, peer: Peer(address: Address("203.0.113.5"), port: 443, transport: .tcp),
+      connections: 1, amount: Amount(received: 1, sent: 1), first: noon, last: noon)
+  }
+
+  @Test func a_program_that_gets_another_signer_is_told() async throws {
+    let history = try History(file: file)
+    let real = Signer.developer(team: "ABCDE12345", name: "Example Works")
+    try await history.record([signed(real)])
+    try await history.record([signed(.developer(team: "ABCDE12345", name: nil))])
+    try await history.record([signed(.unknown, nil)])
+    let one = try await history.programs()
+    #expect(one.map(\.program.signer) == [real])
+    #expect(one.map(\.former) == [nil])
+    try await history.record([signed(.nobody, nil)])
+    let both = try await history.programs()
+    #expect(both.count == 2)
+    #expect(both.first { $0.program.signer == .nobody }?.former == real)
+  }
+
+  @Test func a_program_that_could_not_be_read_at_first_stays_one_program() async throws {
+    let history = try History(file: file)
+    try await history.record([signed(.unknown, nil)])
+    try await history.record([signed(.store(team: "ABCDE12345"))])
+    let programs = try await history.programs()
+    #expect(programs.map(\.program.signer) == [.store(team: "ABCDE12345")])
+    #expect(programs.map(\.former) == [nil])
+    #expect(programs.first?.total.amount.received == 2)
+  }
+
+  @Test func a_history_of_version_1_is_taken_over() async throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let process = Process()
+    process.executableURL = URL(filePath: "/usr/bin/sqlite3")
+    process.arguments = [
+      file.path,
+      """
+      CREATE TABLE program (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+        path TEXT, signer TEXT NOT NULL, first INTEGER NOT NULL) STRICT;
+      CREATE TABLE peer (id INTEGER PRIMARY KEY,
+        program INTEGER NOT NULL REFERENCES program ON DELETE CASCADE,
+        address TEXT NOT NULL, port INTEGER NOT NULL, transport TEXT NOT NULL, reach TEXT NOT NULL,
+        host TEXT, via TEXT, incoming INTEGER NOT NULL, first INTEGER NOT NULL,
+        last INTEGER NOT NULL, UNIQUE (program, address, port, transport)) STRICT;
+      CREATE TABLE usage (peer INTEGER NOT NULL REFERENCES peer ON DELETE CASCADE,
+        time INTEGER NOT NULL, connections INTEGER NOT NULL, received INTEGER NOT NULL,
+        sent INTEGER NOT NULL, partial INTEGER NOT NULL, PRIMARY KEY (peer, time)) STRICT, WITHOUT ROWID;
+      CREATE INDEX usage_time ON usage (time);
+      INSERT INTO program VALUES (1, 'path:/Applications/Letters.app', 'Letters',
+        '/Applications/Letters.app', 'nobody', 1799990000);
+      INSERT INTO program VALUES (2, 'team:FGHIJ67890:example.maps', 'Maps', '/Applications/Maps.app',
+        'team:FGHIJ67890', 1799990000);
+      INSERT INTO peer VALUES (1, 1, '203.0.113.5', 443, 'tcp', 'internet', NULL, NULL, 0,
+        1799990000, 1799990000);
+      INSERT INTO peer VALUES (2, 2, '203.0.113.6', 443, 'tcp', 'internet', NULL, NULL, 0,
+        1799990000, 1799990000);
+      INSERT INTO usage VALUES (1, 1799990000, 1, 70, 7, 0), (2, 1799990000, 1, 9, 9, 0);
+      PRAGMA user_version = 1;
+      """,
+    ]
+    try process.run()
+    process.waitUntilExit()
+    let history = try History(file: file)
+    let before = try await history.programs()
+    #expect(before.map(\.program.signer) == [.unknown, .developer(team: "FGHIJ67890", name: nil)])
+    try await history.record([signed(.store(team: "ABCDE12345"))])
+    let after = try await history.programs()
+    #expect(after.count == 2)
+    #expect(after.first?.total.amount == Amount(received: 71, sent: 8))
+    #expect(after.first?.program.signer == .store(team: "ABCDE12345"))
+    #expect(after.first?.former == nil)
   }
 
   @Test func refuses_a_file_that_is_no_history() throws {

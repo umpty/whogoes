@@ -9,17 +9,22 @@ package actor Watcher: Watching {
     case nettop(NettopReader.Sample?)
   }
 
-  private static let patience: TimeInterval = 3 * Double(Nettop.interval) + 5
+  private static let interval: TimeInterval = 5
+  /// So long a look still counts as what is there now.
+  private static let patience: TimeInterval = 35
 
   private let resolver = Resolver()
   private var ledger = Ledger()
   private var statistics: Statistics?
-  private var nettop: Nettop?
+  private let nettop = Nettop()
   private var listening: [Transport: [String: Set<UInt16>]] = [:]
   private var processes: [String: Set<Int32>] = [:]
   private var lastSample: Date?
-  private var lastStart: Date?
+  private var began: Date?
+  private var lastLook: Date?
   private var hasStatistics = false
+  /// When all sockets were asked for, until the answer was read. Answers never pile up behind a slow reader.
+  private var asked: Date?
   private var task: Task<Void, Never>?
   private var feed: AsyncStream<Event>.Continuation?
 
@@ -30,8 +35,9 @@ package actor Watcher: Watching {
     let (events, feed) = AsyncStream.makeStream(of: Event.self)
     self.feed = feed
     statistics = Statistics { feed.yield(.statistics($0)) }
-    statistics?.refresh()
-    startNettop()
+    ask(at: Date())
+    began = Date()
+    look(at: Date())
     task = Task { [weak self] in
       for await event in events { await self?.handle(event) }
     }
@@ -42,24 +48,25 @@ package actor Watcher: Watching {
     task = nil
     feed?.finish()
     feed = nil
-    nettop?.stop()
-    nettop = nil
+    nettop.stop()
     statistics = nil
   }
 
-  private func startNettop() {
-    guard let feed else { return }
-    lastStart = Date()
-    nettop?.stop()
-    nettop = try? Nettop { feed.yield(.nettop($0)) }
+  private func look(at date: Date) {
+    guard let feed, lastLook.map({ date.timeIntervalSince($0) >= Self.interval }) ?? true else {
+      return
+    }
+    if nettop.look(tell: { feed.yield(.nettop($0)) }) { lastLook = date }
   }
 
   private func handle(_ event: Event) {
     let date = Date()
     switch event {
-    case .statistics(.sockets(let sockets)):
-      hasStatistics = true
-      see(sockets, from: "statistics", isAll: sockets.count != 1, at: date)
+    case .statistics(.all(let sockets)):
+      (hasStatistics, asked) = (true, nil)
+      see(sockets, from: "statistics", isAll: true, at: date)
+    case .statistics(.changed(let socket)):
+      see([socket], from: "statistics", isAll: false, at: date)
     case .statistics(.closed(let socket)):
       see([socket], from: "statistics", isAll: false, at: date)
       ledger.forget(socket.id)
@@ -73,8 +80,7 @@ package actor Watcher: Watching {
       }
       see(sockets, from: "nettop", isAll: true, at: date)
       ledger.keep(only: Set(sockets.map(\.id)), of: "nettop")
-    case .nettop(nil):
-      nettop = nil
+    case .nettop(nil): break
     }
   }
 
@@ -102,11 +108,17 @@ package actor Watcher: Watching {
     }
   }
 
-  package func take(at date: Date) -> Watched {
+  private func ask(at date: Date) {
+    if let asked, date.timeIntervalSince(asked) < Self.patience { return }
+    asked = date
     statistics?.refresh()
+  }
+
+  package func take(at date: Date) -> Watched {
+    ask(at: date)
     let isFresh = lastSample.map { date.timeIntervalSince($0) < Self.patience } ?? false
-    let waited = lastStart.map { date.timeIntervalSince($0) } ?? 0
-    if feed != nil, !isFresh, waited > Self.patience { startNettop() }
+    look(at: date)
+    let waited = began.map { date.timeIntervalSince($0) } ?? 0
     let sight: Sight =
       if isFresh { .everything } else if waited < Self.patience, lastSample == nil {
         .starting

@@ -22,7 +22,18 @@ package struct Words: Sendable {
       ByteCountFormatStyle(style: .file, spellsOutZero: false, locale: locale))
   }
 
-  package func rate(_ count: UInt64) -> String { "\(bytes(count))/s" }
+  /// In KB, MB or GB, never in bytes, so that little traffic is no number that jumps.
+  package func rate(_ count: Double) -> String {
+    var (value, unit) = (count / 1000, "KB")
+    for larger in ["MB", "GB"] where value >= 999.5 { (value, unit) = (value / 1000, larger) }
+    let digits = unit != "KB" && value < 99.95 ? 1 : 0
+    let number = value.formatted(
+      .number.precision(.fractionLength(digits)).grouping(.never).locale(locale))
+    return "\(number) \(unit)/s"
+  }
+
+  /// The widest that a speed can be, so that its place never changes.
+  package var widestRate: String { rate(88_800_000) }
 
   /// An amount of which a part is missing is a lower limit, and one of which all is missing is unknown.
   package func amount(_ total: Total, _ part: KeyPath<Amount, UInt64>) -> String {
@@ -47,10 +58,19 @@ package struct Words: Sendable {
   package static func signer(_ signer: Signer) -> String {
     switch signer {
     case .apple: "Apple"
-    case .team(let team): "Developer \(team)"
-    case .nobody: "No known developer"
+    case .store: "App Store"
+    case .developer(let team, let name): name ?? "Developer \(team)"
+    case .homebrew: "Homebrew"
+    case .nobody: "Not signed"
+    case .broken: "Signature broken"
     case .unknown: "Signature unknown"
     }
+  }
+
+  /// What is wrong with a program, which is the only thing that gets a sign.
+  package static func alarm(_ row: ProgramTotal) -> String? {
+    if row.program.signer == .broken { return signer(.broken) }
+    return row.former.map { "Signer changed, was \(signer($0))" }
   }
 
   package static func address(_ peer: Peer) -> String {

@@ -42,6 +42,8 @@ struct ProgramRecord: Encodable {
   let id: String
   let path: String?
   let signer: String
+  /// Who signed the one that was in this place before, when that was somebody else.
+  let formerSigner: String?
   let received: UInt64
   let sent: UInt64
   /// Whether macOS did not tell a part of the amounts.
@@ -55,6 +57,7 @@ struct ProgramRecord: Encodable {
     id = row.program.id
     path = row.program.path
     signer = row.program.signer.text
+    formerSigner = row.former?.text
     received = row.total.amount.received
     sent = row.total.amount.sent
     incomplete = row.total.isPartial

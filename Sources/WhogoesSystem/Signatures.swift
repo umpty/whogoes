@@ -7,7 +7,17 @@ enum Signatures {
   struct Finding: Sendable, Equatable {
     let signer: Signer
     let identifier: String?
+    /// Whether another look later can find something else: a file that is just being replaced looks broken.
+    var isFinal: Bool { signer != .unknown && signer != .broken }
   }
+
+  /// Every architecture counts, because the one that does not belong to this Mac can run as well. The resources of an
+  /// application can take seconds to read, and are no code. Nobody is asked over the network whether a certificate was
+  /// withdrawn.
+  private static let flags = SecCSFlags(
+    rawValue: kSecCSDoNotValidateResources | kSecCSCheckAllArchitectures | noNetwork)
+  /// `kSecCSNoNetworkAccess`, which Swift does not get from the header.
+  private static let noNetwork: UInt32 = 1 << 29
 
   static func find(_ path: String) -> Finding {
     var found: SecStaticCode?
@@ -16,35 +26,62 @@ enum Signatures {
       unsafe SecStaticCodeCreateWithPath(URL(filePath: path) as CFURL, [], &found) == errSecSuccess,
       let code = found
     else { return Finding(signer: .unknown, identifier: nil) }
-    // The resources of an application can take seconds to read, and are no code. Every architecture counts, because
-    // the one that does not belong to this Mac can run as well.
-    let flags = SecCSFlags(rawValue: kSecCSDoNotValidateResources | kSecCSCheckAllArchitectures)
-    func fulfills(_ text: String) -> Bool {
-      var requirement: SecRequirement?
-      // SAFETY: as above.
-      guard
-        unsafe SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess
-      else { return false }
-      return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
-    }
     var information: CFDictionary?
     // SAFETY: as above.
     unsafe _ = SecCodeCopySigningInformation(
       code, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
-    let facts = information as? [String: Any]
-    let identifier = facts?[kSecCodeInfoIdentifier as String] as? String
-    if fulfills("anchor apple") { return Finding(signer: .apple, identifier: identifier) }
-    if let team = facts?[kSecCodeInfoTeamIdentifier as String] as? String,
-      fulfills(
-        "anchor apple generic and certificate leaf[subject.OU] = \"\(team.filter(\.isLetterOrDigit))\""
-      )
-    {
-      return Finding(signer: .team(team), identifier: identifier)
-    }
-    return Finding(signer: .nobody, identifier: identifier)
-  }
-}
+    let facts = information as? [String: Any] ?? [:]
+    let identifier = facts[kSecCodeInfoIdentifier as String] as? String
+    func finding(_ signer: Signer) -> Finding { Finding(signer: signer, identifier: identifier) }
 
-extension Character {
-  fileprivate var isLetterOrDigit: Bool { isASCII && (isLetter || isNumber) }
+    switch SecStaticCodeCheckValidity(code, flags, nil) {
+    case errSecSuccess: break
+    case errSecCSUnsigned: return finding(.nobody)
+    case errSecCSSignatureFailed, errSecCSSignatureInvalid, errSecCSBadObjectFormat,
+      errSecCSInfoPlistFailed, errSecCSBadNestedCode:
+      return finding(.broken)
+    // A certificate that is not trusted belongs to somebody that Apple does not know.
+    case errSecCSReqFailed: return finding(.nobody)
+    case let code where code == errSecCSUnsignedNestedCode: return finding(.nobody)
+    case let code where isCertificate(code): return finding(.nobody)
+    default: return finding(.unknown)
+    }
+    if holds(code, "anchor apple") { return finding(.apple) }
+    guard let team = facts[kSecCodeInfoTeamIdentifier as String] as? String,
+      team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+      holds(code, "anchor apple generic")
+    else { return finding(.nobody) }
+    // Apple signs what comes from the App Store and TestFlight itself, so the team is not in the certificate.
+    if holds(code, "certificate leaf[field.1.2.840.113635.100.6.1.9] exists")
+      || holds(code, "certificate leaf[subject.CN] = \"TestFlight Beta Distribution\"")
+    {
+      return finding(.store(team: team))
+    }
+    guard holds(code, "certificate leaf[subject.OU] = \"\(team)\"") else { return finding(.nobody) }
+    let certificates = facts[kSecCodeInfoCertificates as String] as? [SecCertificate]
+    return finding(.developer(team: team, name: certificates?.first.flatMap(name)))
+  }
+
+  private static func holds(_ code: SecStaticCode, _ text: String) -> Bool {
+    var requirement: SecRequirement?
+    // SAFETY: as above.
+    guard unsafe SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess
+    else { return false }
+    return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+  }
+
+  private static func isCertificate(_ code: OSStatus) -> Bool {
+    // The range of errors about trust, which `Security/cssmapple.h` calls CSSMERR_TP.
+    (-2_147_409_920 ... -2_147_409_600).contains(code) || code == errSecNotTrusted
+  }
+
+  /// `Developer ID Application: Example Works Ltd (ABCDE12345)` is Example Works Ltd.
+  private static func name(_ certificate: SecCertificate) -> String? {
+    var text: CFString?
+    // SAFETY: as above.
+    guard unsafe SecCertificateCopyCommonName(certificate, &text) == errSecSuccess,
+      let whole = text as String?
+    else { return nil }
+    return CertificateName.developer(in: whole)
+  }
 }

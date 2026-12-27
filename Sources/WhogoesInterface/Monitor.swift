@@ -20,16 +20,6 @@ package enum Span: String, CaseIterable, Sendable {
   }
 }
 
-package struct Rate: Sendable, Equatable {
-  package var received: UInt64 = 0
-  package var sent: UInt64 = 0
-
-  package init(received: UInt64 = 0, sent: UInt64 = 0) {
-    self.received = received
-    self.sent = sent
-  }
-}
-
 package struct PeerRow: Identifiable, Hashable, Sendable {
   package let peer: PeerTotal
   package let program: String
@@ -50,7 +40,7 @@ package struct PeerRow: Identifiable, Hashable, Sendable {
 @Observable
 package final class Monitor {
   package enum Interval {
-    package static let shown = Duration.seconds(2)
+    package static let shown = Duration.seconds(1)
     package static let hidden = Duration.seconds(10)
   }
 
@@ -60,30 +50,62 @@ package final class Monitor {
   package var search = "" { didSet { if search != oldValue { reload() } } }
   package private(set) var programs: [ProgramTotal] = []
   package private(set) var peers: [PeerRow] = []
+  /// How many there are, also those that are too many to show.
+  package private(set) var peerCount = 0
+  package static let mostPeers = 2000
   package private(set) var recent: [ProgramTotal] = []
-  package private(set) var rates: [Program.ID: Rate] = [:]
   package private(set) var rate = Rate()
   package private(set) var sight = Sight.starting
   package private(set) var problem: String?
   package private(set) var hasLoaded = false
-  /// How many views are on the screen that show something of this.
-  @ObservationIgnored package var viewers = 0 {
-    didSet { if viewers > oldValue { wake?.yield() } }
+  /// While the pointer is on a list, its rows stay where they are.
+  package var isPointed = false { didSet { if isPointed != oldValue { arrange() } } }
+  package enum Place: Hashable, Sendable { case panel, window }
+  /// What is on the screen now. The rest is not loaded.
+  @ObservationIgnored package private(set) var places: Set<Place> = []
+
+  package func show(_ place: Place) {
+    places.insert(place)
+    nextLoad = nil
+    wake?.yield()
   }
+
+  package func hide(_ place: Place) {
+    places.remove(place)
+    isPointed = false
+  }
+
 
   @ObservationIgnored private let watching: any Watching
   @ObservationIgnored private let history: History
   @ObservationIgnored private let calendar: Calendar
+  @ObservationIgnored private let shown: Duration
+  @ObservationIgnored private let hidden: Duration
+  private static let writeInterval: TimeInterval = 9
+  private static let rest = 40
+  @ObservationIgnored private var nextLoad: ContinuousClock.Instant?
   @ObservationIgnored private var open: [Ledger.Key: Int] = [:]
   @ObservationIgnored private var waiting: [Entry] = []
-  @ObservationIgnored private var lastTick: Date?
+  /// Whether the speed is shown all the time, so that it has to be measured all the time.
+  @ObservationIgnored package var showsRate = false {
+    didSet { if showsRate, !oldValue { wake?.yield() } }
+  }
+
+  @ObservationIgnored private var speedometer = Speedometer()
+  @ObservationIgnored private var programOrder = SteadyOrder<Program.ID>()
+  @ObservationIgnored private var recentOrder = SteadyOrder<Program.ID>()
+  @ObservationIgnored private var lastWrite: Date?
   @ObservationIgnored private var lastRemoval: Date?
   @ObservationIgnored private var loading: Task<Void, Never>?
   @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
   @ObservationIgnored package var keeps: () -> Keeping = { .quarter }
 
-  package init(watching: any Watching, history: History, calendar: Calendar = .autoupdatingCurrent)
-  {
+  package init(
+    watching: any Watching, history: History, calendar: Calendar = .autoupdatingCurrent,
+    shown: Duration = Interval.shown, hidden: Duration = Interval.hidden
+  ) {
+    self.shown = shown
+    self.hidden = hidden
     self.watching = watching
     self.history = history
     self.calendar = calendar
@@ -96,10 +118,10 @@ package final class Monitor {
     await watching.start()
     while !Task.isCancelled {
       await tick(at: Date())
-      let pause = viewers > 0 ? Interval.shown : Interval.hidden
+      let pause = !places.isEmpty || showsRate ? shown : hidden
       let alarm = Task {
-        try? await Task.sleep(for: pause)
-        wake.yield()
+        // An alarm that was called off must not wake anybody, or the loop would never rest again.
+        if (try? await Task.sleep(for: pause)) != nil { wake.yield() }
       }
       for await _ in wakes { break }
       alarm.cancel()
@@ -112,11 +134,16 @@ package final class Monitor {
 
   package func tick(at now: Date) async {
     let watched = await watching.take(at: now)
-    sight = watched.sight
+    if sight != watched.sight { sight = watched.sight }
     open = watched.open
-    measure(watched.entries, at: now)
+    let added = watched.entries.reduce(Amount.zero) { $0 + $1.amount }
+    speedometer.add(added, at: now)
+    if rate != speedometer.rate { rate = speedometer.rate }
     // What could not be written is tried again, so a full disk loses nothing for as long as we run.
     waiting += watched.entries
+    let isDue = lastWrite.map { now.timeIntervalSince($0) >= Self.writeInterval } ?? true
+    guard !places.isEmpty || isDue else { return }
+    lastWrite = now
     do {
       try await history.record(waiting)
       waiting = []
@@ -124,27 +151,17 @@ package final class Monitor {
         try await history.remove(before: now - Double(keeps().rawValue) * 86400)
         lastRemoval = now
       }
-      problem = nil
+      if problem != nil { problem = nil }
     } catch {
       problem = "History not saved"
       if waiting.count > 10_000 { waiting.removeFirst(waiting.count - 10_000) }
     }
-    if viewers > 0 { await load(at: now) }
-  }
-
-  private func measure(_ entries: [Entry], at now: Date) {
-    defer { lastTick = now }
-    guard let lastTick, now > lastTick else { return }
-    let seconds = max(1, now.timeIntervalSince(lastTick))
-    var amounts: [Program.ID: Amount] = [:]
-    for entry in entries { amounts[entry.program.id, default: .zero] += entry.amount }
-    rates = amounts.mapValues {
-      Rate(
-        received: UInt64(Double($0.received) / seconds), sent: UInt64(Double($0.sent) / seconds))
-    }
-    rate = Rate(
-      received: rates.values.reduce(0) { $0 &+ $1.received },
-      sent: rates.values.reduce(0) { $0 &+ $1.sent })
+    guard !places.isEmpty, nextLoad.map({ ContinuousClock.now >= $0 }) ?? true else { return }
+    let began = ContinuousClock.now
+    await load(at: now)
+    // A long history takes longer to read, and is then read less often.
+    let took = began.duration(to: .now)
+    nextLoad = took > .milliseconds(20) ? .now + took * Self.rest : nil
   }
 
   private func reload() {
@@ -155,32 +172,55 @@ package final class Monitor {
   package func load(at now: Date) async {
     let start = span.start(at: now, in: calendar)
     do {
-      let recent = try await history.programs(since: Span.today.start(at: now, in: calendar))
+      if places.contains(.panel) {
+        latestRecent = try await history.programs(since: Span.today.start(at: now, in: calendar))
+        arrange()
+        hasLoaded = true
+      }
+      guard places.contains(.window) else { return }
       var programs = try await history.programs(since: start, search: search)
-      var peers = try await history.peers(of: selection, since: start, search: search)
+      var peers = try await history.peers(
+        of: selection, since: start, search: search, limit: Self.mostPeers)
       if Task.isCancelled { return }
       // A choice that a search or a span leaves nothing of would show an empty window beside a full list.
       if let chosen = selection, !programs.contains(where: { $0.id == chosen }) {
         selection = nil
-        peers = try await history.peers(since: start, search: search)
+        peers = try await history.peers(since: start, search: search, limit: Self.mostPeers)
       }
+      let count =
+        peers.count < Self.mostPeers
+        ? peers.count
+        : try await history.peerCount(of: selection, since: start, search: search)
+      if peerCount != count { peerCount = count }
       programs.sort { first, second in
         first.total.amount.total != second.total.amount.total
           ? first.total.amount.total > second.total.amount.total : first.id < second.id
       }
       let names = Dictionary(programs.map { ($0.id, $0.program.name) }) { first, _ in first }
-      self.recent = recent
-      self.programs = programs
-      self.peers = peers.map { peer in
+      latestPrograms = programs
+      arrange()
+      let rows = peers.map { peer in
         PeerRow(
           peer: peer, program: names[peer.program] ?? "",
           open: open[.init(program: peer.program, peer: peer.peer)] ?? 0,
           words: Words.address(peer.peer))
       }
+      // Only what changed is told, or every view would be drawn again each second.
+      if self.peers != rows { self.peers = rows }
       hasLoaded = true
     } catch {
       problem = "History cannot be read"
     }
+  }
+
+  @ObservationIgnored private var latestRecent: [ProgramTotal] = []
+  @ObservationIgnored private var latestPrograms: [ProgramTotal] = []
+
+  private func arrange() {
+    let recent = recentOrder.arrange(latestRecent, isHeld: isPointed)
+    if self.recent != recent { self.recent = recent }
+    let programs = programOrder.arrange(latestPrograms, isHeld: isPointed)
+    if self.programs != programs { self.programs = programs }
   }
 
   package func removeAll() async {

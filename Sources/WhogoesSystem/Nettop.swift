@@ -4,57 +4,65 @@ import Synchronization
 import WhogoesCore
 
 /// The sockets of all programs, also those of the system, from the `nettop` of macOS. It may read them, and we may
-/// not. It looks every few seconds, so a connection that lasts shorter can be missed.
+/// not. A connection that begins and ends between two looks is not seen.
+///
+/// Each look is a process of its own. One that goes on keeps what it writes until a block is full, and on a quiet Mac
+/// that takes a minute.
 final class Nettop: Sendable {
-  static let interval = 5
+  private static let patience: TimeInterval = 15
+  private static let most = 32 << 20
 
   private struct State {
     var reader = NettopReader()
-    var rest = Data()
+    var running: Int32?
   }
 
   private let state = Mutex(State())
-  private let process = Process()
 
-  /// `tell` gets every sample, and nil when nettop ended.
-  init(tell: @escaping @Sendable (NettopReader.Sample?) -> Void) throws {
+  /// Starts a look, unless one goes on. `tell` gets nil when it could not be read.
+  func look(tell: @escaping @Sendable (NettopReader.Sample?) -> Void) -> Bool {
+    let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/nettop")
-    process.arguments = [
-      "-L", "0", "-s", "\(Self.interval)", "-n", "-x", "-c", "-J",
-      "bytes_in,bytes_out,interface,state",
-    ]
+    process.arguments = ["-L", "1", "-n", "-x", "-c", "-J", "bytes_in,bytes_out,interface,state"]
     let pipe = Pipe()
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
-    pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-      let data = handle.availableData
-      guard !data.isEmpty, let self else {
-        handle.readabilityHandler = nil
-        if data.isEmpty { tell(nil) }
-        return
-      }
-      for sample in take(data) { tell(sample) }
+    let isFree = state.withLock { state in
+      guard state.running == nil else { return false }
+      state.running = 0
+      return true
     }
-    try process.run()
-  }
-
-  private func take(_ data: Data) -> [NettopReader.Sample] {
-    state.withLock { state in
-      state.rest += data
-      var samples: [NettopReader.Sample] = []
-      while let end = state.rest.firstIndex(of: UInt8(ascii: "\n")) {
-        let line = String(decoding: state.rest[..<end], as: UTF8.self)
-        state.rest = Data(state.rest[(end + 1)...])
-        if let sample = state.reader.read(line) { samples.append(sample) }
-      }
-      return samples
+    guard isFree else { return false }
+    do { try process.run() } catch {
+      state.withLock { $0.running = nil }
+      tell(nil)
+      return true
     }
+    let number = process.processIdentifier
+    state.withLock { $0.running = number }
+    let output = pipe.fileHandleForReading
+    Thread.detachNewThread { [self] in
+      // One that hangs is ended, and what it wrote is not believed.
+      let alarm = DispatchWorkItem { if process.isRunning { kill(number, SIGKILL) } }
+      DispatchQueue.global().asyncAfter(deadline: .now() + Self.patience, execute: alarm)
+      let data = (try? output.read(upToCount: Self.most)) ?? Data()
+      process.waitUntilExit()
+      alarm.cancel()
+      let isWhole = process.terminationReason == .exit && process.terminationStatus == 0
+      let sample = state.withLock { state in
+        state.running = nil
+        for line in data.split(separator: UInt8(ascii: "\n")) where isWhole {
+          state.reader.read(String(decoding: line, as: UTF8.self))
+        }
+        return state.reader.finish()
+      }
+      tell(sample)
+    }
+    return true
   }
 
   func stop() {
-    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    if let running = state.withLock({ $0.running }), running > 0 { kill(running, SIGKILL) }
   }
-
-  deinit { stop() }
 }

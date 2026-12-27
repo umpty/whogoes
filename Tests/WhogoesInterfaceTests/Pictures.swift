@@ -10,16 +10,21 @@ enum Pictures {
   /// Draws `view` in a window that is never shown, and writes it to the directory in `WHOGOES_PICTURES`, if any.
   @discardableResult
   static func draw(
-    _ view: some View, _ name: String, size: CGSize? = nil, isDark: Bool, title: String? = nil
+    _ view: some View, _ name: String, size: CGSize? = nil, isDark: Bool
   ) throws -> NSBitmapImageRep {
     let controller = NSHostingController(rootView: view)
     let window = NSWindow(contentViewController: controller)
     window.isReleasedWhenClosed = false
-    let hasToolbar = title != nil
-    window.title = title ?? ""
-    window.styleMask = hasToolbar ? [.titled, .resizable, .fullSizeContentView] : .borderless
-    window.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+    window.styleMask = .borderless
     window.setContentSize(size ?? controller.view.fittingSize)
+    return try draw(window, name, isDark: isDark, hasToolbar: false)
+  }
+
+  @discardableResult
+  static func draw(_ window: NSWindow, _ name: String, isDark: Bool, hasToolbar: Bool = true) throws
+    -> NSBitmapImageRep
+  {
+    window.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
     // SAFETY: the window holds its views until the end of this function.
     let frame = unsafe window.contentView?.superview
     let shown = try #require(hasToolbar ? frame : window.contentView)

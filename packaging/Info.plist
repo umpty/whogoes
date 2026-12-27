@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>
-  <string>Whogoes</string>
+  <string>whogoes</string>
   <key>CFBundleIdentifier</key>
   <string>io.github.umpty.whogoes</string>
   <key>CFBundleExecutable</key>

@@ -2,40 +2,6 @@ package import SwiftUI
 import WhogoesCore
 import WhogoesStorage
 
-/// The window: programs on the left, whom they talk to on the right.
-package struct MonitorView: View {
-  @Bindable private var monitor: Monitor
-  private let actions: Actions
-  private let words: Words
-
-  package init(monitor: Monitor, actions: Actions, words: Words = Words()) {
-    self.monitor = monitor
-    self.actions = actions
-    self.words = words
-  }
-
-  package var body: some View {
-    NavigationSplitView {
-      ProgramList(monitor: monitor, actions: actions, words: words)
-        .navigationSplitViewColumnWidth(
-          min: Theme.Size.sidebar.least, ideal: Theme.Size.sidebar.usual,
-          max: Theme.Size.sidebar.most)
-    } detail: {
-      PeerList(monitor: monitor, actions: actions, words: words)
-        .toolbar {
-          ToolbarItem {
-            Picker("Time", selection: $monitor.span) {
-              ForEach(Span.allCases, id: \.self) { Text($0.rawValue) }
-            }
-            .pickerStyle(.segmented)
-          }
-        }
-    }
-    .searchable(text: $monitor.search, prompt: "Program, address or port")
-    .frame(minWidth: Theme.Size.least.width, minHeight: Theme.Size.least.height)
-  }
-}
-
 package struct ProgramList: View {
   @Bindable private var monitor: Monitor
   private let actions: Actions
@@ -70,7 +36,7 @@ package struct ProgramList: View {
       ForEach(monitor.programs) { row in
         HStack(spacing: Theme.Space.small) {
           ProgramIcon(program: row.program, size: Theme.Size.icon, actions: actions)
-          ProgramName(program: row.program)
+          ProgramName(row: row)
           Spacer(minLength: Theme.Space.small)
           Text(words.total(row.total)).font(Theme.smallFigures).foregroundStyle(.secondary)
         }
@@ -81,6 +47,8 @@ package struct ProgramList: View {
         }
       }
     }
+    .listStyle(.sidebar)
+    .onHover { monitor.isPointed = $0 }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if let warning = monitor.warning {
         Problem(text: warning)
@@ -98,6 +66,21 @@ package struct PeerList: View {
   private let words: Words
   @State private var order = [KeyPathComparator(\PeerRow.order, order: .reverse)]
   @State private var chosen: Set<Int64> = []
+  @State private var steady = Steady()
+
+  /// Holds the rows in their order while the pointer is on them. A class, because it is no reason to draw again.
+  private final class Steady {
+    var order = SteadyOrder<Int64>()
+    var isHeld = false
+    var sorting: [KeyPathComparator<PeerRow>] = []
+
+    func arrange(_ rows: [PeerRow], by sorting: [KeyPathComparator<PeerRow>]) -> [PeerRow] {
+      // A click on a head is a wish for another order, also under the pointer.
+      let isHeld = isHeld && sorting == self.sorting
+      self.sorting = sorting
+      return order.arrange(rows.sorted(using: sorting), isHeld: isHeld)
+    }
+  }
 
   package init(monitor: Monitor, actions: Actions, words: Words) {
     self.monitor = monitor
@@ -117,6 +100,14 @@ package struct PeerList: View {
           systemImage: monitor.search.isEmpty ? "network" : "magnifyingglass")
       } else {
         table
+        if monitor.peerCount > monitor.peers.count {
+          Divider()
+          Text("Last \(monitor.peers.count) of \(monitor.peerCount)")
+            .font(Theme.smallFigures)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(Theme.Space.small)
+        }
       }
     }
   }
@@ -125,9 +116,17 @@ package struct PeerList: View {
     HStack(spacing: Theme.Space.medium) {
       ProgramIcon(program: row.program, size: Theme.Size.largeIcon, actions: actions)
       VStack(alignment: .leading, spacing: Theme.Space.tiny) {
-        Text(Words.signer(row.program.signer))
-          .foregroundStyle(row.program.signer == .nobody ? Theme.warning : .primary)
-          .lineLimit(1)
+        HStack(spacing: Theme.Space.small) {
+          if let alarm = Words.alarm(row) {
+            Problem(text: alarm)
+          } else {
+            Text(Words.signer(row.program.signer))
+          }
+          if let team = row.program.signer.team {
+            Text(team).font(.callout.monospaced()).foregroundStyle(.secondary).help("Team")
+          }
+        }
+        .lineLimit(1)
         Text(row.program.path ?? "Path unknown")
           .font(.callout)
           .foregroundStyle(.secondary)
@@ -163,7 +162,7 @@ package struct PeerList: View {
   }
 
   private var table: some View {
-    Table(monitor.peers.sorted(using: order), selection: $chosen, sortOrder: $order) {
+    Table(steady.arrange(monitor.peers, by: order), selection: $chosen, sortOrder: $order) {
       TableColumn("Address", value: \.address) { row in
         Text(row.words).foregroundStyle(row.peer.peer.address == nil ? .secondary : .primary)
           .lineLimit(1).truncationMode(.middle).help(row.words)
@@ -210,6 +209,7 @@ package struct PeerList: View {
     .contextMenu(forSelectionType: Int64.self) { rows in
       Button("Copy Address") { copy(rows) }.disabled(rows.isEmpty)
     }
+    .onHover { steady.isHeld = $0 }
     .onCopyCommand { [NSItemProvider(object: text(chosen) as NSString)] }
   }
 

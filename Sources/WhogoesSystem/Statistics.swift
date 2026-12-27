@@ -12,7 +12,8 @@ import WhogoesCore
 @safe
 final class Statistics: Sendable {
   enum Event: Sendable {
-    case sockets([RawSocket])
+    case all([RawSocket])
+    case changed(RawSocket)
     case closed(RawSocket)
   }
 
@@ -76,7 +77,10 @@ final class Statistics: Sendable {
     var isStarting = true
   }
 
-  private let queue = DispatchQueue(label: "io.github.umpty.whogoes.statistics")
+  private let queue = DispatchQueue(
+    label: "io.github.umpty.whogoes.statistics",
+    // Without it the dictionaries of the framework stay until the queue rests, and that can take forever.
+    autoreleaseFrequency: .workItem)
   private let functions: Functions
   // SAFETY: written once in `init`, and used on `queue` only.
   private nonisolated(unsafe) var manager: Source?
@@ -125,7 +129,7 @@ final class Statistics: Sendable {
       state.sockets[number] = socket
       return known == nil || known?.remote != socket.remote ? socket : nil
     }
-    if let changed { tell(.sockets([changed])) }
+    if let changed { tell(.changed(changed)) }
   }
 
   private static func socket(
@@ -179,7 +183,7 @@ final class Statistics: Sendable {
       unsafe functions.askAll(manager) { [weak self] in
         guard let self else { return }
         tell(
-          .sockets(
+          .all(
             state.withLock { state in
               state.isStarting = false
               return Array(state.sockets.values)

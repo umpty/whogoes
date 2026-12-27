@@ -6,12 +6,21 @@ struct NettopReaderTests {
 
   private func sample(_ lines: [String], header: String? = nil) throws -> NettopReader.Sample {
     var reader = NettopReader()
-    for line in [header ?? self.header] + lines {
-      let early = reader.read(line)
-      #expect(early == nil)
-    }
-    let sample = reader.read(header ?? self.header)
+    for line in [header ?? self.header] + lines { reader.read(line) }
+    let sample = reader.finish()
     return try #require(sample)
+  }
+
+  @Test func a_look_that_wrote_nothing_is_not_an_empty_one() {
+    var reader = NettopReader()
+    let nothing = reader.finish()
+    #expect(nothing == nil)
+    reader.read("nettop: unrecognized option")
+    let refused = reader.finish()
+    #expect(refused == nil)
+    reader.read(header)
+    let empty = reader.finish()
+    #expect(empty == NettopReader.Sample())
   }
 
   @Test func reads_programs_with_their_sockets() throws {
@@ -68,16 +77,16 @@ struct NettopReaderTests {
     #expect(sample.unread == 3)
   }
 
-  @Test func only_the_first_sample_is_older() throws {
+  @Test func only_the_first_look_is_older() throws {
     var reader = NettopReader()
     let socket = "tcp4 192.0.2.1:1<->198.51.100.7:2,en0,Established,1,1,"
-    for line in [header, "a.1,,,1,1,", socket] { _ = reader.read(line) }
-    let one = reader.read(header)
+    for line in [header, "a.1,,,1,1,", socket] { reader.read(line) }
+    let one = reader.finish()
     let first = try #require(one)
-    for line in ["a.1,,,1,1,", socket, socket.replacing("50.7:2", with: "50.8:2"), socket] {
-      _ = reader.read(line)
+    for line in [header, "a.1,,,1,1,", socket, socket.replacing("100.7:2", with: "100.8:2"), socket] {
+      reader.read(line)
     }
-    let two = reader.read(header)
+    let two = reader.finish()
     let second = try #require(two)
     #expect(first.sockets.map(\.isOlder) == [true])
     #expect(second.sockets.map(\.isOlder) == [false, false, false])
@@ -96,8 +105,9 @@ struct NettopReaderTests {
       let line = (0..<Int.random(in: 0...12, using: &random)).map { _ in
         parts.randomElement(using: &random) ?? ""
       }
-      _ = reader.read(line.joined())
+      reader.read(line.joined())
     }
+    _ = reader.finish()
   }
 
   @Test func sockets_inside_this_mac_are_not_shown() {

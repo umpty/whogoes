@@ -30,6 +30,12 @@ The side bar is empty in the pictures of the whole window, because only the scre
 
 `live/monitor.sh` installs the disk image and compares what whogoes says with what was really sent. It runs on a worker of GitHub, in `live.yml`.
 
+A package is only passed on after the long run with the window open, in which memory has to stay flat. Without a screen:
+
+```sh
+WHOGOES_SOAK=36 swift test --filter SoakTests
+```
+
 Never put what whogoes shows on a real Mac into a test, a picture or an issue: it says what somebody does all day.
 
 ## Deviations

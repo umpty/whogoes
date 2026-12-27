@@ -20,6 +20,7 @@ enum Theme {
     static let sidebar = (least: CGFloat(216), usual: CGFloat(264), most: CGFloat(400))
     static let least = CGSize(width: 720, height: 400)
     static let amount: CGFloat = 72
+    static let search: CGFloat = 200
   }
 
   static let figures = Font.body.monospacedDigit()

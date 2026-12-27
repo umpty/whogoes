@@ -41,19 +41,19 @@ struct ProgramIcon: View {
   }
 }
 
-/// A program with a mark when nobody vouches for it.
+/// A program with a sign when something is wrong with it.
 struct ProgramName: View {
-  let program: Program
+  let row: ProgramTotal
 
   var body: some View {
     HStack(spacing: Theme.Space.tiny) {
-      Text(program.name).lineLimit(1).truncationMode(.middle)
-      if program.signer == .nobody {
+      Text(row.program.name).lineLimit(1).truncationMode(.middle)
+      if let alarm = Words.alarm(row) {
         Image(systemName: "exclamationmark.triangle")
           .foregroundStyle(Theme.warning)
           .imageScale(.small)
-          .help(Words.signer(program.signer))
-          .accessibilityLabel(Words.signer(program.signer))
+          .help(alarm)
+          .accessibilityLabel(alarm)
       }
     }
   }
@@ -72,10 +72,11 @@ struct RateLabel: View {
     .font(Theme.smallFigures)
   }
 
-  private func part(_ symbol: String, _ count: UInt64, _ label: String) -> some View {
+  private func part(_ symbol: String, _ count: Double, _ label: String) -> some View {
     HStack(spacing: Theme.Space.tiny) {
       Image(systemName: symbol).imageScale(.small).foregroundStyle(.secondary)
-      Text(words.rate(count))
+      Text(words.widestRate).hidden()
+        .overlay(alignment: .trailing) { Text(words.rate(count)).fixedSize() }
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(label)

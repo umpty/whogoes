@@ -21,9 +21,14 @@ package struct ProgramTotal: Sendable, Hashable, Identifiable {
   package let peers: Int
   package let first: Date
   package let last: Date
+  /// Who signed the program that was in the same place under the same name before, when it was somebody else.
+  package let former: Signer?
   package var id: String { program.id }
 
-  package init(program: Program, total: Total, peers: Int, first: Date, last: Date) {
+  package init(
+    program: Program, total: Total, peers: Int, first: Date, last: Date, former: Signer? = nil
+  ) {
+    self.former = former
     self.program = program
     self.total = total
     self.peers = peers
@@ -71,7 +76,7 @@ package struct News: Sendable, Equatable {
 
 /// Which program talked to whom, on the disk of the user and nowhere else.
 package actor History {
-  private static let version: Int64 = 1
+  private static let version: Int64 = 2
   /// Amounts are kept per quarter of an hour, so that a day begins right in every time zone.
   private static let step: Int64 = 900
 
@@ -112,6 +117,7 @@ package actor History {
       try database.run("PRAGMA secure_delete = ON")
       try database.run("PRAGMA foreign_keys = ON")
       if found == 0 { try Self.create(in: database) }
+      if found == 1 { try Self.improve(database) }
     }
     self.database = database
   }
@@ -121,7 +127,7 @@ package actor History {
       try database.run(
         """
         CREATE TABLE program (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
-          path TEXT, signer TEXT NOT NULL, first INTEGER NOT NULL) STRICT
+          path TEXT, signer TEXT NOT NULL, first INTEGER NOT NULL, former TEXT) STRICT
         """)
       try database.run(
         """
@@ -142,6 +148,17 @@ package actor History {
     }
   }
 
+  /// Version 1 took programs of the App Store and of Homebrew for unsigned ones, so what it says about them is not known.
+  private static func improve(_ database: Database) throws {
+    try database.transaction {
+      try database.run("ALTER TABLE program ADD COLUMN former TEXT")
+      try database.run("UPDATE program SET signer = 'unknown' WHERE signer = 'nobody'")
+      try database.run(
+        "UPDATE program SET signer = 'developer:' || substr(signer, 6) WHERE signer LIKE 'team:%'")
+      try database.run("PRAGMA user_version = 2")
+    }
+  }
+
   @discardableResult
   package func record(_ entries: [Entry]) throws -> News {
     guard !entries.isEmpty else { return News() }
@@ -154,21 +171,7 @@ package actor History {
 
   private func record(_ entry: Entry, into news: inout News) throws {
     let (program, peer) = (entry.program, entry.peer)
-    let isNewProgram = try database.run(
-      "SELECT 1 FROM program WHERE key = ?", [.text(program.id)]
-    ).isEmpty
-    let row = try database.run(
-      """
-      INSERT INTO program (key, name, path, signer, first) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (key) DO UPDATE SET name = excluded.name, path = coalesce(excluded.path, path),
-        signer = excluded.signer
-      RETURNING id
-      """,
-      [
-        .text(program.id), .text(program.name), Value(program.path), .text(program.signer.text),
-        Value(entry.first),
-      ])
-    let programRow = row.first?.first ?? .null
+    let (programRow, isNewProgram) = try row(of: program, at: entry.first)
     let place: [Value] = [
       programRow, .text(peer.address?.description ?? ""), .integer(Int64(peer.port)),
       .text(peer.transport.rawValue),
@@ -205,6 +208,50 @@ package actor History {
     if isNewPeer { news.peers.append(entry) }
   }
 
+  private func row(of program: Program, at date: Date) throws -> (Value, isNew: Bool) {
+    let known = try database.run(
+      "SELECT id, key, signer FROM program WHERE key = ? OR path = ? ORDER BY id DESC",
+      [.text(program.id), Value(program.path)]
+    ).map { (id: $0[0], key: $0[1].text, signer: Signer($0[2].text ?? "")) }
+    if let same = known.first(where: { $0.key == program.id }) {
+      try update(same.id, program, before: same.signer)
+      return (same.id, false)
+    }
+    // A program that cannot be read at this moment is still the one that was read before.
+    if program.signer == .unknown, let same = known.first(where: { $0.signer != .unknown }) {
+      return (same.id, false)
+    }
+    if let unread = known.first(where: { $0.signer == .unknown }) {
+      try update(unread.id, program, before: .unknown)
+      return (unread.id, false)
+    }
+    let former = known.first.flatMap { $0.signer.isFollowed(by: program.signer) ? nil : $0.signer }
+    let row = try database.run(
+      """
+      INSERT INTO program (key, name, path, signer, first, former) VALUES (?, ?, ?, ?, ?, ?)
+      RETURNING id
+      """,
+      [
+        .text(program.id), .text(program.name), Value(program.path), .text(program.signer.text),
+        Value(date), Value(former?.text),
+      ])
+    return (row.first?.first ?? .null, true)
+  }
+
+  private func update(_ row: Value, _ program: Program, before: Signer) throws {
+    var signer = program.signer
+    // The kernel knows only the team. The name that was read from the certificate before is still right.
+    if case .developer(let team, nil) = signer, before.team == team { signer = before }
+    if signer == .unknown { signer = before }
+    try database.run(
+      """
+      UPDATE program SET key = ?, name = ?, path = coalesce(?, path), signer = ? WHERE id = ?
+      """,
+      [
+        .text(program.id), .text(program.name), Value(program.path), .text(signer.text), row,
+      ])
+  }
+
   /// Every program that was seen since `start`, the busiest first. `search` looks in names, paths and peers.
   package func programs(since start: Date? = nil, search: String = "") throws -> [ProgramTotal] {
     let (condition, values) = Self.condition(search)
@@ -212,7 +259,8 @@ package actor History {
       """
       SELECT program.key, program.name, program.path, program.signer,
         CAST(min(total(usage.received), 9e18) AS INTEGER), CAST(min(total(usage.sent), 9e18) AS INTEGER),
-        max(usage.partial), count(DISTINCT peer.id), program.first, max(peer.last)
+        max(usage.partial), count(DISTINCT peer.id), program.first, max(peer.last),
+        program.former
       FROM program JOIN peer ON peer.program = program.id JOIN usage ON usage.peer = peer.id
       WHERE usage.time >= ? AND \(condition)
       GROUP BY program.id ORDER BY max(peer.last) DESC, program.name
@@ -223,14 +271,29 @@ package actor History {
           id: row[0].text ?? "", name: row[1].text ?? "", path: row[2].text,
           signer: Signer(row[3].text ?? "")),
         total: Self.total(row[4...6]), peers: Int(row[7].integer ?? 0), first: Self.date(row[8]),
-        last: Self.date(row[9]))
+        last: Self.date(row[9]), former: row[10].text.map { Signer($0) })
     }.sorted { $0.total.amount.total > $1.total.amount.total }
   }
 
-  /// Everybody that `program` talked to since `start`, or all programs when it is missing.
-  package func peers(of program: String? = nil, since start: Date? = nil, search: String = "")
-    throws -> [PeerTotal]
+  /// How many peers there are, to say what a limit left out.
+  package func peerCount(of program: String? = nil, since start: Date? = nil, search: String = "")
+    throws -> Int
   {
+    let (condition, values) = Self.condition(search)
+    let row = try database.run(
+      """
+      SELECT count(DISTINCT peer.id) FROM program JOIN peer ON peer.program = program.id
+        JOIN usage ON usage.peer = peer.id
+      WHERE usage.time >= ? AND (? IS NULL OR program.key = ?) AND \(condition)
+      """, [Self.time(start), Value(program), Value(program)] + values)
+    return Int(row.first?.first?.integer ?? 0)
+  }
+
+  /// Everybody that `program` talked to since `start`, or all programs when it is missing. The last ones come first,
+  /// and a limit leaves out the oldest.
+  package func peers(
+    of program: String? = nil, since start: Date? = nil, search: String = "", limit: Int? = nil
+  ) throws -> [PeerTotal] {
     let (condition, values) = Self.condition(search)
     return try database.run(
       """
@@ -240,8 +303,9 @@ package actor History {
         max(usage.partial), peer.first, peer.last
       FROM program JOIN peer ON peer.program = program.id JOIN usage ON usage.peer = peer.id
       WHERE usage.time >= ? AND (? IS NULL OR program.key = ?) AND \(condition)
-      GROUP BY peer.id ORDER BY peer.last DESC, peer.id
-      """, [Self.time(start), Value(program), Value(program)] + values
+      GROUP BY peer.id ORDER BY peer.last DESC, peer.id LIMIT ?
+      """,
+      [Self.time(start), Value(program), Value(program)] + values + [.integer(Int64(limit ?? -1))]
     ).map { row in
       PeerTotal(
         id: row[0].integer ?? 0, program: row[1].text ?? "",

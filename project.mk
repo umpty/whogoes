@@ -1,4 +1,4 @@
-app := Whogoes
+app := whogoes
 binary := whogoes
 COVERAGE := 80
 VERSION ?= $(shell dist/bin/$(binary) --version)

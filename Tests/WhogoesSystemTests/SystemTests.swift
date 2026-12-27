@@ -20,16 +20,114 @@ struct SystemTests {
     #expect(found.via == "zsh")
   }
 
-  @Test func a_copy_that_was_changed_is_signed_by_nobody() throws {
-    let copy = FileManager.default.temporaryDirectory.appending(path: "curl-\(UUID().uuidString)")
-    defer { try? FileManager.default.removeItem(at: copy) }
-    var bytes = try Data(contentsOf: URL(filePath: "/usr/bin/curl"))
-    let place = bytes.count / 4
-    bytes[place] ^= 0xff
-    try bytes.write(to: copy)
-    let program = Resolver().find(socket("curl", path: copy.path)).program
-    #expect(program.signer == .nobody)
-    #expect(program.id == "path:\(copy.path)")
+  private func run(_ tool: String, _ arguments: String...) throws {
+    let process = Process()
+    process.executableURL = URL(filePath: tool)
+    process.arguments = arguments
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == 0)
+  }
+
+  @Test func each_level_is_told_from_the_others() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "whogoes-\(UUID())")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    func copy(_ name: String) throws -> String {
+      let file = folder.appending(path: name)
+      try FileManager.default.copyItem(at: URL(filePath: "/usr/bin/curl"), to: file)
+      return file.path
+    }
+    func signer(_ path: String) -> Signer {
+      Resolver().find(socket("curl", path: path)).program.signer
+    }
+    #expect(signer(try copy("whole")) == .apple)
+
+    let own = try copy("own")
+    try run("/usr/bin/codesign", "--force", "--sign", "-", own)
+    #expect(signer(own) == .nobody)
+
+    let bare = try copy("bare")
+    try run("/usr/bin/codesign", "--remove-signature", bare)
+    #expect(signer(bare) == .nobody)
+
+    // Every architecture in the file has code around this place, so one of them is hurt.
+    let changed = try copy("changed")
+    var bytes = try Data(contentsOf: URL(filePath: changed))
+    bytes[bytes.count / 4] ^= 0xff
+    try bytes.write(to: URL(filePath: changed))
+    #expect(signer(changed) == .broken)
+
+    #expect(signer(folder.appending(path: "missing").path) == .unknown)
+  }
+
+  @Test func a_file_that_was_half_written_is_looked_at_again() throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: "whogoes-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let whole = try Data(contentsOf: URL(filePath: "/usr/bin/curl"))
+    try whole.prefix(whole.count / 2).write(to: file)
+    let resolver = Resolver()
+    let now = Date()
+    #expect(resolver.find(socket("curl", path: file.path), at: now).program.signer != .apple)
+    let date = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.write(contentsOf: whole)
+    try handle.close()
+    try FileManager.default.setAttributes([.modificationDate: date ?? now], ofItemAtPath: file.path)
+    #expect(resolver.find(socket("curl", path: file.path), at: now + 60).program.signer == .apple)
+  }
+
+  @Test func what_the_kernel_checked_counts_when_the_file_is_gone() {
+    var gone = socket("tool", path: "/nowhere/versions/2.1.353")
+    gone.origin = .init(
+      path: "/nowhere/versions/2.1.353", starter: nil,
+      kernel: .developer(team: "ABCDE12345", name: nil))
+    #expect(Resolver().find(gone).program.signer == .developer(team: "ABCDE12345", name: nil))
+  }
+
+  @Test func a_script_is_the_program_and_its_interpreter_is_the_way() {
+    var python = socket("python3", path: "/usr/bin/python3")
+    python.origin = .init(path: "/usr/bin/python3", starter: nil, script: "/opt/work/fetch.py")
+    let found = Resolver().find(python)
+    #expect(found.program.name == "fetch.py")
+    #expect(found.program.path == "/opt/work/fetch.py")
+    #expect(found.program.signer == .nobody)
+    #expect(found.via == "python3")
+  }
+
+  @Test func a_script_is_found_in_a_real_process() async throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: "whogoes-\(UUID()).sh")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data("read line\n".utf8).write(to: file)
+    let process = Process()
+    process.executableURL = URL(filePath: "/bin/bash")
+    process.currentDirectoryURL = file.deletingLastPathComponent()
+    process.arguments = ["--norc", file.lastPathComponent, "secret"]
+    process.standardInput = Pipe()
+    try process.run()
+    defer { kill(process.processIdentifier, SIGKILL) }
+    var origin = Processes.origin(of: process.processIdentifier)
+    while origin.path != "/bin/bash" {
+      try await Task.sleep(for: .milliseconds(10))
+      origin = Processes.origin(of: process.processIdentifier)
+    }
+    #expect(origin.script == file.resolvingSymlinksInPath().path)
+    #expect(origin.kernel == .apple)
+  }
+
+  @Test func homebrew_is_a_place_with_a_receipt() throws {
+    let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appending(path: "whogoes-\(UUID())").path
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let folder = "\(home)/Cellar/tool/1.2"
+    try FileManager.default.createDirectory(
+      atPath: "\(folder)/bin", withIntermediateDirectories: true)
+    #expect(!Resolver.isHomebrew("\(folder)/bin/tool", homes: [home]))
+    try Data("{}".utf8).write(to: URL(filePath: "\(folder)/INSTALL_RECEIPT.json"))
+    #expect(Resolver.isHomebrew("\(folder)/bin/tool", homes: [home]))
+    #expect(!Resolver.isHomebrew("\(folder)/bin/tool"))
+    #expect(!Resolver.isHomebrew("/tmp/Cellar/tool/1.2/bin/tool"))
   }
 
   @Test func a_file_that_is_gone_is_unknown() {

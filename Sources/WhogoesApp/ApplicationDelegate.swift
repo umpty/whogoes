@@ -21,7 +21,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
   private var statusItem: NSStatusItem?
   private var monitor: Monitor?
   private var running: Task<Void, Never>?
-  private var window: NSWindow?
+  private var window: MonitorWindow?
   private var settings: NSWindow?
   private var icons: [String: NSImage] = [:]
 
@@ -102,25 +102,28 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     return icon
   }
 
-  /// Shows the speed next to the icon for as long as the user wants it.
+  /// Shows the speed next to the icon for as long as the user wants it. The item keeps its width, so nothing beside it
+  /// moves.
   private func showRate() {
-    guard let monitor else { return }
+    guard let monitor, let item = statusItem else { return }
     let words = Words()
     withObservationTracking {
-      statusItem?.button?.title =
-        preferences.showsRates
-        ? " \(words.rate(monitor.rate.received)) \u{2193} \(words.rate(monitor.rate.sent)) \u{2191}"
-        : ""
+      monitor.showsRate = preferences.showsRates
+      guard preferences.showsRates else {
+        item.length = NSStatusItem.variableLength
+        item.button?.title = ""
+        return
+      }
+      let text = { (rate: Rate) in
+        "\(words.rate(rate.received)) \u{2193}  \(words.rate(rate.sent)) \u{2191}"
+      }
+      let font = item.button?.font ?? .menuBarFont(ofSize: 0)
+      let widest = text(Rate(received: 88_800_000, sent: 88_800_000)) as NSString
+      item.length = StatusIcon.size.width + 16 + widest.size(withAttributes: [.font: font]).width
+      item.button?.alignment = .right
+      item.button?.title = text(monitor.rate)
     } onChange: { [weak self] in
       Task { @MainActor in self?.showRate() }
-    }
-  }
-
-  private func showTitle() {
-    withObservationTracking {
-      window?.title = monitor?.title ?? ""
-    } onChange: { [weak self] in
-      Task { @MainActor in self?.showTitle() }
     }
   }
 
@@ -135,28 +138,21 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
   }
 
-  func popoverWillShow(_ notification: Notification) { monitor?.viewers += 1 }
-  func popoverDidClose(_ notification: Notification) { monitor?.viewers -= 1 }
+  func popoverWillShow(_ notification: Notification) { monitor?.show(.panel) }
+  func popoverDidClose(_ notification: Notification) { monitor?.hide(.panel) }
 
   @objc func openWindow() {
     guard let monitor else { return }
     popover.close()
     if window == nil {
-      let controller = NSHostingController(
-        rootView: MonitorView(monitor: monitor, actions: actions))
-      let window = NSWindow(contentViewController: controller)
-      window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
-      window.toolbarStyle = .unified
-      window.setContentSize(NSSize(width: 1168, height: 680))
-      window.center()
-      window.setFrameAutosaveName("monitor")
-      window.isReleasedWhenClosed = false
-      window.delegate = self
+      let window = MonitorWindow(monitor: monitor, actions: actions)
+      window.window.center()
+      window.window.setFrameAutosaveName("monitor")
+      window.window.delegate = self
       self.window = window
-      showTitle()
     }
-    if window?.isVisible != true { monitor.viewers += 1 }
-    show(window)
+    monitor.show(.window)
+    show(window?.window)
   }
 
   @objc func openSettings() {
@@ -178,8 +174,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
   @objc func find() {
     openWindow()
-    let items = window?.toolbar?.items ?? []
-    items.compactMap { $0 as? NSSearchToolbarItem }.first?.beginSearchInteraction()
+    window?.find()
   }
 
   private func show(_ window: NSWindow?) {
@@ -190,8 +185,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
   func windowWillClose(_ notification: Notification) {
     guard let closed = notification.object as? NSWindow else { return }
-    if closed === window { monitor?.viewers -= 1 }
-    let others = [window, settings].compactMap { $0 }.filter { $0 !== closed && $0.isVisible }
+    if closed === window?.window { monitor?.hide(.window) }
+    let others = [window?.window, settings].compactMap { $0 }.filter { $0 !== closed && $0.isVisible }
     if others.isEmpty { NSApp.setActivationPolicy(.accessory) }
   }
 

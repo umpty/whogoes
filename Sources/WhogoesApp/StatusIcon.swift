@@ -3,7 +3,7 @@ import AppKit
 /// The mark of the project in one colour, which macOS turns into that of the menu bar.
 @MainActor
 enum StatusIcon {
-  private static let size = NSSize(width: 18, height: 18)
+  static let size = NSSize(width: 18, height: 18)
 
   static func make() -> NSImage {
     let image = NSImage(size: size, flipped: true) { _ in

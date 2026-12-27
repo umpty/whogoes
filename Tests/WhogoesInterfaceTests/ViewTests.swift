@@ -24,20 +24,18 @@ struct ViewTests {
 
   @Test(arguments: [false, true]) func window(isDark: Bool) async throws {
     let monitor = try await Made.monitor()
-    let view = MonitorView(monitor: monitor, actions: Made.actions, words: Made.words)
-    try Pictures.draw(
-      view, "window", size: CGSize(width: 1168, height: 680), isDark: isDark, title: monitor.title)
+    let window = MonitorWindow(monitor: monitor, actions: Made.actions, words: Made.words)
+    try Pictures.draw(window.window, "window", isDark: isDark)
     try Pictures.draw(
       ProgramList(monitor: monitor, actions: Made.actions, words: Made.words).listStyle(.inset),
       "programs", size: CGSize(width: 264, height: 480), isDark: isDark)
     monitor.selection = Made.program("Tidemark Browser").id
     await monitor.load(at: Made.noon)
-    try Pictures.draw(
-      view, "window-program", size: CGSize(width: 1120, height: 480), isDark: isDark,
-      title: monitor.title)
-    try Pictures.draw(
-      view, "window-small", size: CGSize(width: 720, height: 400), isDark: isDark,
-      title: monitor.title)
+    window.window.setContentSize(NSSize(width: 1168, height: 480))
+    try Pictures.draw(window.window, "window-program", isDark: isDark)
+    #expect(window.window.title == "Tidemark Browser")
+    window.window.setContentSize(window.window.minSize)
+    try Pictures.draw(window.window, "window-small", isDark: isDark)
   }
 
   @Test(arguments: [false, true]) func settings(isDark: Bool) throws {

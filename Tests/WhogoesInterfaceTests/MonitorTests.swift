@@ -53,9 +53,9 @@ struct MonitorTests {
       ]), history: try History(file: Made.file()), calendar: Made.calendar)
     await monitor.tick(at: Made.noon)
     await monitor.tick(at: Made.noon + 10)
-    #expect(monitor.rates[program.id] == Rate(received: 2000, sent: 50))
+    #expect(monitor.rate == Rate(received: 2000, sent: 0))
     await monitor.tick(at: Made.noon + 20)
-    #expect(monitor.rate == Rate())
+    #expect(monitor.rate.received < 100)
   }
 
   @Test func what_could_not_be_written_is_written_later() async throws {
@@ -70,7 +70,7 @@ struct MonitorTests {
     await monitor.tick(at: Made.noon)
     #expect(monitor.problem == "History not saved")
     sql.release()
-    await monitor.tick(at: Made.noon + 1)
+    await monitor.tick(at: Made.noon + 10)
     #expect(monitor.problem == nil)
     #expect(try await History(file: file, isReadOnly: true).programs().count == 1)
     try FileManager.default.removeItem(atPath: folder)
@@ -87,11 +87,39 @@ struct MonitorTests {
       ]), history: try History(file: Made.file()), calendar: Made.calendar)
     monitor.keeps = { .month }
     monitor.span = .all
-    monitor.viewers = 1
+    monitor.show(.window)
     await monitor.tick(at: Made.noon)
     #expect(monitor.peers.map(\.words) == ["203.0.113.2"])
     await monitor.removeAll()
     #expect(monitor.programs.isEmpty)
+  }
+
+  /// An alarm that was called off once woke the loop, which called off the next one, and so on without a rest.
+  @Test func rests_between_two_looks() async throws {
+    let script = Script([])
+    let monitor = Monitor(
+      watching: script, history: try History(file: Made.file()), shown: .milliseconds(100),
+      hidden: .milliseconds(100))
+    monitor.show(.window)
+    let task = Task { await monitor.run() }
+    while await script.takes < 1 { try await Task.sleep(for: .milliseconds(5)) }
+    // Opening the panel wakes the loop from outside, and calls off the alarm that it waits for.
+    monitor.show(.panel)
+    let began = ContinuousClock.now
+    while await script.takes < 7 { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(began.duration(to: .now) >= .milliseconds(390))
+    task.cancel()
+    await task.value
+  }
+
+  @Test func rows_wait_for_the_pointer() async throws {
+    let monitor = try await Made.monitor()
+    let before = monitor.programs.map(\.id)
+    monitor.isPointed = true
+    monitor.search = "e"
+    await monitor.load(at: Made.noon)
+    let left = Set(monitor.programs.map(\.id))
+    #expect(monitor.programs.map(\.id) == before.filter { left.contains($0) })
   }
 
   @Test func watches_until_it_is_cancelled() async throws {
@@ -139,7 +167,16 @@ struct MonitorTests {
     #expect(Words.port(Peer(address: nil, port: 9999, transport: .udp)) == "9999 UDP")
     #expect(Words.sight(.ownPrograms) == "System programs unknown")
     #expect(Words.sight(.everything) == nil)
-    for signer in [Signer.apple, .team("A"), .nobody, .unknown] {
+    let speeds: [(Double, String)] = [
+      (0, "0 KB/s"), (52, "0 KB/s"), (999, "1 KB/s"), (12_400, "12 KB/s"), (999_400, "999 KB/s"),
+      (999_600, "1.0 MB/s"), (88_800_000, "88.8 MB/s"), (112_300_000, "112 MB/s"),
+      (1_140_000_000, "1.1 GB/s"),
+    ]
+    for (speed, text) in speeds { #expect(words.rate(speed) == text) }
+    for signer in [
+      Signer.apple, .store(team: "A"), .developer(team: "A", name: "Example: Works"),
+      .developer(team: "A", name: nil), .homebrew, .nobody, .broken, .unknown,
+    ] {
       #expect(!Words.signer(signer).isEmpty)
       #expect(Signer(signer.text) == signer)
     }

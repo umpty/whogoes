@@ -1,10 +1,12 @@
-/// Reads what `nettop -L 0 -n -x -J bytes_in,bytes_out,interface,state` writes: a line with the names of the columns,
-/// then a line for each process, followed by one for each of its sockets.
+/// Reads what `nettop -L 1 -n -x -J bytes_in,bytes_out,interface,state` writes: a line with the names of the columns,
+/// then a line for each process, followed by one for each of its sockets. The reader stays the same for all looks.
 package struct NettopReader: Sendable {
   package struct Sample: Sendable, Equatable {
     package var sockets: [RawSocket] = []
     /// Lines that could not be read. What they said is unknown.
     package var unread = 0
+
+    package init() {}
   }
 
   private struct Columns {
@@ -18,22 +20,32 @@ package struct NettopReader: Sendable {
   private var sample = Sample()
   private var process: (id: Int32, name: String)?
   private var isFirst = true
-  private var seen: Set<String> = []
   private var opened: Set<String> = []
 
   package init() {}
 
-  /// Returns a sample when `line` is the start of the next one.
-  package mutating func read(_ line: String) -> Sample? {
+  /// What was seen in one look. Nothing when it wrote no columns, which is not the same as no sockets.
+  package mutating func finish() -> Sample? {
+    defer {
+      if columns != nil { isFirst = false }
+      (columns, process, sample, opened) = (nil, nil, Sample(), [])
+    }
+    return columns == nil ? nil : sample
+  }
+
+  package mutating func read(_ line: String) {
     let line = line.last == "\r" ? line.dropLast() : line[...]
     let fields = line.split(separator: ",", omittingEmptySubsequences: false)
     if line.first == ",", fields.contains("bytes_in"), fields.contains("bytes_out") {
-      return begin(fields)
+      columns = Columns(
+        count: fields.count, received: fields.firstIndex(of: "bytes_in") ?? 0,
+        sent: fields.firstIndex(of: "bytes_out") ?? 0, state: fields.firstIndex(of: "state"))
+      return
     }
-    guard !line.isEmpty else { return nil }
+    guard !line.isEmpty else { return }
     guard let columns, fields.count >= columns.count else {
       sample.unread += 1
-      return nil
+      return
     }
     // A name can have commas in it, so the columns are counted from the end.
     let extra = fields.count - columns.count
@@ -48,21 +60,6 @@ package struct NettopReader: Sendable {
       process = nil
       sample.unread += 1
     }
-    return nil
-  }
-
-  private mutating func begin(_ fields: [Substring]) -> Sample? {
-    defer {
-      columns = Columns(
-        count: fields.count, received: fields.firstIndex(of: "bytes_in") ?? 0,
-        sent: fields.firstIndex(of: "bytes_out") ?? 0, state: fields.firstIndex(of: "state"))
-      sample = Sample()
-      process = nil
-      opened = []
-    }
-    guard columns != nil else { return nil }
-    (seen, isFirst) = (opened, false)
-    return sample
   }
 
   private mutating func add(
@@ -85,7 +82,7 @@ package struct NettopReader: Sendable {
       RawSocket(
         id: id, process: process.id, name: process.name, transport: transport, local: local,
         remote: remote, isListening: columns.state.map { values[$0] == "Listen" } ?? false,
-        amount: amount, isOlder: isFirst && !seen.contains(id)))
+        amount: amount, isOlder: isFirst))
   }
 
   /// `tcp4 192.0.2.1:50000<->198.51.100.7:443`, or with dots before the ports in `tcp6`.

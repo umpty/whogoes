@@ -2,7 +2,7 @@
 
 ## Context
 
-Whogoes is a menu bar application. It talks to:
+whogoes is a menu bar application. It talks to:
 
 - the part of macOS that counts what sockets carry, through the framework NetworkStatistics and the program `nettop`, see [decision 2](decisions/0002-read-connections-without-rights.md);
 - the kernel for the file of a process, and the Security framework for the signature of that file;
@@ -39,9 +39,13 @@ A history of a newer version is refused and left alone. One that is damaged gets
 
 **A connection.** The framework tells about a new socket. The path of the process and of the one that started it are read in the same moment, because a command can be gone a few milliseconds later. The path becomes a program: the outermost application that holds it, with its signature checked. The peer is the other side, or our own port when somebody comes in, which is so when a socket of the same port is listening.
 
-**An amount.** Counters of a socket only grow. The ledger keeps the last one and passes on the difference. A socket that was there before whogoes counts from the first look on. Every two seconds while something is shown, and every ten seconds otherwise, what was added is written to the history. What cannot be written waits for the next time.
+**An amount.** Counters of a socket only grow. The ledger keeps the last one and passes on the difference. A socket that was there before whogoes counts from the first look on. Every second while something is shown, and every ten seconds otherwise, what was added is written to the history. What cannot be written waits for the next time.
 
-**A program of the system.** `nettop` writes a sample every five seconds. A sample is complete when the next one begins, so these amounts are up to five seconds late. When whogoes is killed, `nettop` ends at its next sample, because nobody reads it.
+**A program of the system.** `nettop` runs for a moment every five seconds, or every ten while nothing is shown. A run that fails, or takes longer than 15 seconds, is not believed.
+
+**A signer.** The file is checked in all its architectures. What the kernel found when it started the process counts when the file is gone or half replaced, as during an update. An answer that can be about such a moment is asked again after 30 seconds. When a program with a proven signer is followed by one of somebody else in the same place, the new one is marked.
+
+**What is shown.** Only what is on the screen is read from the history, at most once a second, and less often when that takes long. Rows keep their order while the pointer is on them.
 
 ## Threats
 
@@ -61,8 +65,10 @@ macOS 15, 26 and 27, on Apple silicon and Intel. The live tests run on Apple sil
 
 | Budget | Target | Measured by |
 |---|---|---|
-| Processor in the background, with `nettop` | under 1 percent of a core | `live/monitor.sh` |
-| Difference to a download of 20 MB | under 3 percent, which is what headers take | `live/monitor.sh` |
+| Processor with everything closed, with `nettop` | under 1 percent of a core | `live/monitor.sh` |
+| Processor with the panel or the window open, and with a crowd of connections | under 5 percent of a core | `live/monitor.sh` |
+| Memory after 35 minutes with the window open and a hundred new connections a second | under 150 MB, and less than 15 MB more than at the start | `live/monitor.sh`, and `WHOGOES_SOAK=36 swift test --filter SoakTests` without a screen |
+| Difference to a download of 20 MB | under 1 percent, which is what headers take | `live/monitor.sh` |
 | Disk image | under 5 MB | `make bundle` |
 
 ## Design tokens

@@ -25,10 +25,18 @@ package struct RawSocket: Sendable, Equatable {
   package struct Origin: Sendable, Hashable {
     package let path: String?
     package let starter: String?
+    /// The file that an interpreter such as python runs.
+    package let script: String?
+    /// What the kernel checked when it started the process. It is still right when the file is gone.
+    package let kernel: Signer
 
-    package init(path: String?, starter: String?) {
+    package init(
+      path: String?, starter: String?, script: String? = nil, kernel: Signer = .unknown
+    ) {
       self.path = path
       self.starter = starter
+      self.script = script
+      self.kernel = kernel
     }
   }
 

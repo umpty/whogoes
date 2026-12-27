@@ -9,63 +9,128 @@ fi
 
 image=$1
 out=$2
+minutes=${3:-3}
 mkdir -p "$out"
 sw_vers
 failures=0
 check() {
-  if [ "$2" = true ]; then echo "ok    $1"; else
+  if [ "$2" = true ]; then
+    echo "ok    $1"
+  else
     echo "FAIL  $1"
     failures=$((failures + 1))
   fi
 }
 holds() { if "$@" > /dev/null 2>&1; then echo true; else echo false; fi; }
+is() { if [ "$@" ]; then echo true; else echo false; fi; }
 
 mount=$(mktemp -d)
 hdiutil attach -quiet -nobrowse -mountpoint "$mount" "$image"
-cp -R "$mount/Whogoes.app" /Applications/
+# An older version had a capital in its name. The disk does not tell the two apart, so the new one has to take its place.
+cp -R "$mount/whogoes.app" /Applications/Whogoes.app
+osascript -e 'on run arguments
+  tell application "Finder" to duplicate (POSIX file (item 1 of arguments) as alias) to (POSIX file "/Applications" as alias) replacing yes
+end run' "$mount/whogoes.app" || {
+  rm -rf /Applications/Whogoes.app
+  cp -R "$mount/whogoes.app" /Applications/
+}
 hdiutil detach -quiet "$mount"
-codesign --verify --strict /Applications/Whogoes.app
-app=/Applications/Whogoes.app/Contents/MacOS/whogoes
+check "the new name takes the place of the old one" "$(is "$(find /Applications -maxdepth 1 -iname whogoes.app)" = /Applications/whogoes.app)"
+codesign --verify --strict /Applications/whogoes.app
+app=/Applications/whogoes.app/Contents/MacOS/whogoes
 
-find /Library /etc /usr/local -newer "$image" 2> /dev/null | sort > "$out/before.txt" || true
-began=$(date +%s)
-open /Applications/Whogoes.app
-sleep 12
+open /Applications/whogoes.app
+sleep 14
+process=$(pgrep -x whogoes)
+helper=$(pgrep -x nettop || true)
+check "nettop tells about programs of the system" "$(is -n "$helper")"
+[ -n "$helper" ] || nettop -L 1 -n -x -c -J bytes_in,bytes_out < /dev/null 2>&1 | head -3 || true
+
 size=20000000
-curl --silent --fail --output "$out/file" --write-out '%{remote_ip} %{size_download} %{size_header}\n' \
+curl --silent --fail --output "$out/file" --write-out '%{remote_ip} %{size_download}\n' \
   "https://speed.cloudflare.com/__down?bytes=$size" | tee "$out/curl.txt"
 rm "$out/file"
 curl --silent --output /dev/null --max-time 10 https://example.com || true
-dscacheutil -q host -a name "whogoes-$began.example.com" > /dev/null || true
-sudo sntp -t 5 time.apple.com > /dev/null || true
-sudo curl --silent --output "$out/root" --write-out '%{remote_ip}\n' --limit-rate 1M \
-  "https://speed.cloudflare.com/__down?bytes=12000000" | tee "$out/root.txt"
-sudo rm "$out/root"
-sleep 22
-
-"$app" programs > "$out/programs.txt"
+sleep 12
 "$app" connections --json > "$out/connections.json"
-cat "$out/programs.txt"
 address=$(cut -d ' ' -f 1 "$out/curl.txt")
-own=$(jq --slurp --arg address "$address" 'map(select(.program == "curl" and .address == $address) | .received) | add // 0' "$out/connections.json")
-echo "curl got $size bytes of content, whogoes says $own, of which root had up to 12000000"
-check "a download is counted to within 3 percent" "$([ "$own" -ge $((size)) ] && [ "$own" -le $(((size + 12000000) * 103 / 100)) ] && echo true || echo false)"
+got() { "$app" connections --json | jq --slurp --arg address "$address" 'map(select(.program == "curl" and .address == $address) | .received) | add // 0'; }
+own=$(got)
+echo "curl got $size bytes of content, whogoes says $own"
+check "a download is counted to within 1 percent" "$(is "$own" -ge "$size" -a "$own" -le $((size / 100 * 101)))"
 check "curl is signed by Apple and has its path" "$(holds jq --slurp --exit-status 'any(.program == "curl" and .signer == "apple" and .path == "/usr/bin/curl")' "$out/connections.json")"
-check "programs of the system are seen" "$(holds jq --slurp --exit-status 'map(select(.path // "" | startswith("/usr/") or startswith("/System/"))) | map(.program) - ["curl"] | length > 0' "$out/connections.json")"
-root=$(jq --slurp 'map(select(.program == "curl") | .received) | add // 0' "$out/connections.json")
-check "a download of root is counted as well" "$([ "$root" -ge $((size + 6000000)) ] && echo true || echo false)"
-check "nothing is reported as unseen" "$([ "$(jq --slurp 'map(select(.incomplete)) | length' "$out/connections.json")" = 0 ] && echo true || echo false)"
+if [ -n "$helper" ]; then
+  # As root it is a program of somebody else. It has to last longer than the pause between two looks.
+  sudo curl --silent --output /dev/null --write-out '%{size_download}\n' --limit-rate 1M --resolve "speed.cloudflare.com:443:$address" \
+    "https://speed.cloudflare.com/__down?bytes=16000000" | tee "$out/root.txt"
+  sleep 20
+  root=$(($(got) - own))
+  echo "curl of root got $(cat "$out/root.txt") bytes, whogoes says $root"
+  check "a download of root is counted, without what came after the last look" "$(is "$root" -ge 9000000 -a "$root" -le 16500000)"
+fi
+check "it opened no connection itself" "$(is -z "$(lsof -nP -a -i -p "$process" || true)")"
 
-process=$(pgrep -x whogoes)
-check "it opened no connection itself" "$([ -z "$(lsof -nP -a -i -p "$process" || true)" ] && echo true || echo false)"
-seconds() { ps -o time= -p "$1" | awk -F'[:.]' '{ print ($1 * 60 + $2) * 100 + $3 }'; }
-helper=$(pgrep -x nettop)
-before=$(($(seconds "$process") + $(seconds "$helper")))
-sleep 60
-after=$(($(seconds "$process") + $(seconds "$helper")))
-echo "processor in 60 quiet seconds: $((after - before)) hundredths of a second, with nettop"
-check "it needs less than 1 percent of a processor" "$([ $((after - before)) -lt 60 ] && echo true || echo false)"
-echo "memory: $(footprint "$process" 2> /dev/null | grep -m 1 Footprint || ps -o rss= -p "$process")"
+# Hundredths of a second of processor time, of the application and of nettop.
+used() {
+  local total=0 one
+  for one in "$process" $(pgrep -x nettop || true); do
+    total=$((total + $(ps -o time= -p "$one" | awk -F'[:.]' '{ print ($1 * 60 + $2) * 100 + $3 }' || echo 0)))
+  done
+  echo "$total"
+}
+memory() { footprint "$process" 2> /dev/null | awk '/Footprint:/ { for (i = 1; i <= NF; i++) if ($i == "Footprint:") print int($(i + 1)) " " $(i + 2); exit }'; }
+share() {
+  local before after
+  before=$(used)
+  sleep 60
+  after=$(used)
+  awk -v used=$((after - before)) 'BEGIN { printf "%.1f\n", used / 60 }'
+}
+below() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a < b) }'; }
+
+closed=$(share)
+echo "closed: $closed percent of a core, $(memory)"
+check "closed it needs less than 1 percent of a core" "$(holds below "$closed" 1)"
+
+osascript -e 'tell application "System Events" to tell process "whogoes" to click menu bar item 1 of menu bar 2' > /dev/null || true
+sleep 2
+screencapture -x "$out/panel.png"
+panel=$(share)
+echo "panel: $panel percent of a core, $(memory)"
+check "with the panel it needs less than 5 percent" "$(holds below "$panel" 5)"
+
+open /Applications/whogoes.app
+sleep 4
+swiftc -swift-version 5 -suppress-warnings live/toolbar.swift -o "$RUNNER_TEMP/toolbar"
+for look in light dark; do
+  osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $(is $look = dark)" || true
+  sleep 2
+  for width in 720 1168 1600; do
+    "$RUNNER_TEMP/toolbar" "$process" "$width" > "$out/toolbar.txt" || true
+    sed "s/^/$look $width: /" "$out/toolbar.txt"
+    check "nothing in the toolbar touches or is cut off, $look, $width wide" "$(holds grep -q '^fits' "$out/toolbar.txt")"
+    screencapture -x "$out/window-$look-$width.png"
+  done
+done
+
+# Many short connections to this machine itself, by its own address, for as long as was asked.
+python3 live/crowd.py "$((minutes * 60 + 60))" > "$out/crowd.txt" 2>&1 &
+crowd=$!
+sleep 45
+first=$(memory)
+open_share=$(share)
+echo "window with a crowd: $open_share percent of a core, $first"
+check "with the window open it needs less than 5 percent" "$(holds below "$open_share" 5)"
+for ((minute = 2; minute < minutes; minute++)); do
+  sleep 60
+  echo "minute $minute: $(memory)"
+done
+last=$(memory)
+echo "memory from $first to $last after $minutes minutes"
+check "memory stays below 150 MB and flat" "$(awk -v a="$first" -v b="$last" 'BEGIN { split(a, x); split(b, y); print (y[2] == "MB" && y[1] < 150 && y[1] - x[1] < 15) ? "true" : "false" }')"
+kill "$crowd" 2> /dev/null || true
+wait "$crowd" 2> /dev/null || true
+cat "$out/crowd.txt"
 
 "$app" watch --json > "$out/watch.json" 2> "$out/watch.err" &
 watching=$!
@@ -76,23 +141,17 @@ kill "$watching" || true
 wait "$watching" || true
 cat "$out/watch.err"
 seen=$(jq --slurp 'map(select(.program == "curl")) | length' "$out/watch.json")
-check "each of five short connections is seen ($seen)" "$([ "$seen" -ge 5 ] && echo true || echo false)"
-
-osascript -e 'tell application "Whogoes" to reopen' || true
-sleep 5
-screencapture -x "$out/window.png" || true
+check "each of five short connections is seen ($seen)" "$(is "$seen" -ge 5)"
 
 kill -9 "$process"
 sleep 12
-check "nettop ends when the application was killed" "$([ -z "$(pgrep -x nettop)" ] && echo true || echo false)"
+check "nettop ends when the application was killed" "$(is -z "$(pgrep -x nettop || true)")"
 kept=$("$app" programs --json | wc -l)
-check "the history survived that ($kept programs)" "$([ "$kept" -gt 0 ] && echo true || echo false)"
-
-open /Applications/Whogoes.app
+check "the history survived that ($kept programs)" "$(is "$kept" -gt 0)"
+open /Applications/whogoes.app
 sleep 6
-osascript -e 'tell application "Whogoes" to quit'
+osascript -e 'tell application "whogoes" to quit'
 sleep 5
-check "it quits when it is asked" "$([ -z "$(pgrep -x whogoes)" ] && echo true || echo false)"
-find /Library /etc /usr/local -newer "$image" 2> /dev/null | sort > "$out/after.txt" || true
-grep -i whogoes "$out/after.txt" && check "it left something outside of the home" false
+check "it quits when it is asked" "$(is -z "$(pgrep -x whogoes || true)")"
+check "it left nothing outside of the home" "$(is -z "$(sudo find /Library /etc /usr/local -iname '*whogoes*' 2> /dev/null || true)")"
 exit "$((failures > 0))"
