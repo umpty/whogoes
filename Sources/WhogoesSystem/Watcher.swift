@@ -23,6 +23,7 @@ package actor Watcher: Watching {
   private var began: Date?
   private var lastLook: Date?
   private var hasStatistics = false
+  private var seesEverybody = false
   /// When all sockets were asked for, until the answer was read. Answers never pile up behind a slow reader.
   private var asked: Date?
   private var task: Task<Void, Never>?
@@ -64,6 +65,12 @@ package actor Watcher: Watching {
     switch event {
     case .statistics(.all(let sockets)):
       (hasStatistics, asked) = (true, nil)
+      if !seesEverybody {
+        let user = getuid()
+        seesEverybody = Set(sockets.map(\.process)).contains {
+          Processes.user(of: $0).map { $0 != user } ?? false
+        }
+      }
       see(sockets, from: "statistics", isAll: true, at: date)
     case .statistics(.changed(let socket)):
       see([socket], from: "statistics", isAll: false, at: date)
@@ -74,6 +81,9 @@ package actor Watcher: Watching {
       lastSample = date
       let user = getuid()
       let sockets = sample.sockets.filter { socket in
+        // Where System Integrity Protection is off, the other source tells about everybody. Then this one would count
+        // the same bytes again.
+        guard !seesEverybody else { return false }
         guard hasStatistics else { return true }
         // Our own programs are told at once and to the last byte by the other source.
         return Processes.user(of: socket.process).map { $0 != user } ?? false
