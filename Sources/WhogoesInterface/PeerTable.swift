@@ -132,27 +132,25 @@ struct PeerTable: NSViewRepresentable {
       return table.visibleRect.contains(place)
     }
 
+    /// The views of the rows are places that stay, and what is in them changes. A table that is loaded again makes new
+    /// ones each time, which took a fifth of a core, and AppKit keeps a little of every text field that it ever made.
     private func show(isHeld: Bool) {
       let next = order.arrange(sorted(latest), isHeld: isHeld)
       let before = rows
       rows = next
-      guard before.count == next.count, zip(before, next).allSatisfy({ $0.id == $1.id }) else {
-        let chosen = Set(table.selectedRowIndexes.compactMap { before[safe: $0]?.id })
-        table.reloadData()
-        let places = next.indices.filter { chosen.contains(next[$0].id) }
-        table.selectRowIndexes(IndexSet(places), byExtendingSelection: false)
-        return
+      let chosen = Set(table.selectedRowIndexes.compactMap { before[safe: $0]?.id })
+      if before.count != next.count { table.noteNumberOfRowsChanged() }
+      let places = IndexSet(next.indices.filter { chosen.contains(next[$0].id) })
+      if places != table.selectedRowIndexes {
+        table.selectRowIndexes(places, byExtendingSelection: false)
       }
-      let seen = table.rows(in: table.visibleRect)
-      guard seen.length > 0 else { return }
-      let changed = (seen.location..<min(seen.location + seen.length, next.count)).filter {
-        before[$0] != next[$0]
-      }
-      for row in changed {
+      table.enumerateAvailableRowViews { _, row in
+        guard let content = next[safe: row], before[safe: row] != content else { return }
         for (place, column) in Column.allCases.enumerated() {
-          guard let cell = table.view(atColumn: place, row: row, makeIfNecessary: false) as? Cell
+          guard
+            let cell = table.view(atColumn: place, row: row, makeIfNecessary: false) as? Cell
           else { continue }
-          fill(cell, column, next[row])
+          fill(cell, column, content)
         }
       }
     }

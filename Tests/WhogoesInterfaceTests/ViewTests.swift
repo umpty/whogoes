@@ -73,6 +73,34 @@ struct ViewTests {
     #expect(table.selectedRowIndexes == [0])
   }
 
+  /// Each new view costs time, and AppKit never gives back all of it.
+  @Test func a_new_order_makes_no_new_views() async throws {
+    let monitor = try await Made.monitor()
+    let window = MonitorWindow(monitor: monitor, actions: Made.actions, words: Made.words)
+    try Pictures.draw(window.window, "table", isDark: false)
+    let table = try #require(window.window.contentView.flatMap(table))
+    func cells() -> [ObjectIdentifier] {
+      (0..<table.numberOfRows).flatMap { row in
+        (0..<8).compactMap {
+          table.view(atColumn: $0, row: row, makeIfNecessary: false).map(ObjectIdentifier.init)
+        }
+      }
+    }
+    let before = cells()
+    let names = texts(table, 1)
+    #expect(before.count >= 8 * 13)
+    table.selectRowIndexes([0], byExtendingSelection: false)
+    for key in ["received", "address", "program", "sent"] {
+      table.sortDescriptors = [NSSortDescriptor(key: key, ascending: true)]
+      try Pictures.draw(window.window, "table", isDark: false)
+    }
+    #expect(cells() == before)
+    #expect(texts(table, 1) != names)
+    #expect(texts(table, 1).sorted() == names.sorted())
+    #expect(table.selectedRowIndexes.count == 1)
+    #expect(table.selectedRowIndexes.first.map { texts(table, 1)[$0] } == names[0])
+  }
+
   @Test(arguments: [false, true]) func settings(isDark: Bool) throws {
     let defaults = try #require(UserDefaults(suiteName: "whogoes-\(UUID().uuidString)"))
     let preferences = Preferences(defaults: defaults, login: FakeLogin())
