@@ -77,6 +77,17 @@ package struct Words: Sendable {
     peer.address.map { "\($0)" } ?? "Unknown address"
   }
 
+  /// Everything that is known of who it is, with how it is known.
+  package static func whole(_ peer: PeerTotal) -> String {
+    guard let host = peer.host else { return address(peer.peer) }
+    return "\(host)\n\(address(peer.peer))\nName looked up from the address"
+  }
+
+  /// Where the owner is registered, which is not where the machine stands.
+  package func country(_ code: String) -> String {
+    "Registered in \(locale.localizedString(forRegionCode: code) ?? code)"
+  }
+
   private static let services: [Transport: [UInt16: String]] = [
     .tcp: [
       21: "FTP", 22: "SSH", 25: "SMTP", 53: "DNS", 80: "HTTP", 110: "POP3", 143: "IMAP",

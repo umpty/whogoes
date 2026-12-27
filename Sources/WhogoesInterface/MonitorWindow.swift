@@ -5,7 +5,7 @@ import SwiftUI
 /// which keeps their distances the same on every version of macOS.
 @MainActor
 package final class MonitorWindow: NSObject, NSToolbarDelegate, NSSearchFieldDelegate {
-  package static let usual = NSSize(width: 1168, height: 680)
+  package static let usual = NSSize(width: 1320, height: 680)
   private static let span = NSToolbarItem.Identifier("span")
   private static let search = NSToolbarItem.Identifier("search")
 

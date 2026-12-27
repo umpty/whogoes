@@ -22,6 +22,7 @@ package struct SettingsView: View {
           })
         if let problem = preferences.loginProblem { Problem(text: problem) }
         Toggle("Show Speed in Menu Bar", isOn: $preferences.showsRates)
+        Toggle("Look Up Names of Addresses", isOn: $preferences.looksUpNames)
       }
       Section {
         Picker("Keep History", selection: $preferences.keeping) {

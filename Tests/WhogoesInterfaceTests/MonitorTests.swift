@@ -15,7 +15,7 @@ struct MonitorTests {
     #expect(monitor.programs.first?.program.name == "Tidemark Browser")
     #expect(monitor.peers.count == Made.day.count)
     let open = monitor.peers.filter { $0.open > 0 }.map(\.words)
-    #expect(open.contains("203.0.113.25"))
+    #expect(open.contains("mail.voorbeeld.example"))
     #expect(!open.contains("203.0.113.26"))
     #expect(monitor.rate.received > 0)
   }
@@ -132,6 +132,26 @@ struct MonitorTests {
     #expect(await script.stops == 1)
   }
 
+  @Test func names_are_only_asked_for_when_the_user_wants_them() async throws {
+    let monitor = Monitor(
+      watching: Script([
+        watched([Made.entry(Made.program("Letterbox"), "203.0.113.1", 5, 5)]), watched([]),
+        watched([]),
+      ]), history: try History(file: Made.file()), calendar: Made.calendar)
+    monitor.show(.window)
+    await monitor.tick(at: Made.noon)
+    #expect(monitor.peers.map(\.words) == ["203.0.113.1"])
+    monitor.lookUp = { _ in "mail.example.com" }
+    await monitor.tick(at: Made.noon + 1)
+    await monitor.load(at: Made.noon + 1)
+    #expect(monitor.peers.map(\.words) == ["mail.example.com"])
+    #expect(Words.whole(monitor.peers[0].peer).contains("203.0.113.1"))
+    monitor.lookUp = nil
+    await monitor.forgetNames()
+    await monitor.load(at: Made.noon + 2)
+    #expect(monitor.peers.map(\.words) == ["203.0.113.1"])
+  }
+
   @Test func preferences_stay() throws {
     let name = "whogoes-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: name))
@@ -139,6 +159,7 @@ struct MonitorTests {
     let login = FakeLogin()
     let preferences = Preferences(defaults: defaults, login: login)
     #expect(preferences.keeping == .quarter)
+    #expect(!preferences.looksUpNames)
     preferences.keeping = .year
     preferences.showsRates = true
     preferences.setOpensAtLogin(true)

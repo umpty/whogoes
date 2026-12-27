@@ -117,14 +117,15 @@ struct Connections: AsyncParsableCommand {
       return
     }
     try Output.table(
-      ["PROGRAM", "ADDRESS", "PORT", "RECEIVED", "SENT", "FIRST SEEN", "LAST SEEN"],
+      ["PROGRAM", "ADDRESS", "OWNER", "PORT", "RECEIVED", "SENT", "FIRST SEEN", "LAST SEEN"],
       rows.map { row in
         [
-          programs[row.program]?.name ?? row.program, Words.address(row.peer), Words.port(row.peer),
+          programs[row.program]?.name ?? row.program, Words.address(row.peer),
+          row.owner ?? "", Words.port(row.peer),
           Output.words.amount(row.total, \.received), Output.words.amount(row.total, \.sent),
           Output.words.time(row.first), Output.words.time(row.last),
         ]
-      }, right: [3, 4])
+      }, right: [4, 5])
   }
 }
 

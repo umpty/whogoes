@@ -16,6 +16,15 @@ runs the lint, tests and audit of CI. `make fmt` formats. A change is ready when
 - make, curl, git, jq and openssl
 - `make setup` installs the remaining tools
 
+## The table of owners
+
+`data/owners.xz` is packed from the combined table of [iptoasn.com](https://iptoasn.com). Renew it before a release:
+
+```sh
+curl -fLo /tmp/table.gz https://iptoasn.com/data/ip2asn-combined.tsv.gz
+python3 tools/owners.py /tmp/table.gz "$(date +%F)"
+```
+
 ## Views
 
 The tests draw every view without a screen, with invented programs and the addresses that are set aside for examples. To look at them:

@@ -33,6 +33,7 @@ package struct PeerRow: Identifiable, Hashable, Sendable {
   package var address: Address { peer.peer.address ?? Address(v4: 0) }
   package var port: UInt16 { peer.peer.port }
   package var via: String { peer.via ?? "" }
+  package var owner: String { peer.owner ?? "" }
 }
 
 /// Owns what is known and what of it is shown.
@@ -98,6 +99,9 @@ package final class Monitor {
   @ObservationIgnored private var loading: Task<Void, Never>?
   @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
   @ObservationIgnored package var keeps: () -> Keeping = { .quarter }
+  /// Finds the name of an address, or nothing when it has none. Missing as long as the user did not ask for names.
+  @ObservationIgnored package var lookUp: (@Sendable (Address) async -> String?)?
+  private static let mostLookUps = 8
 
   package init(
     watching: any Watching, history: History, calendar: Calendar = .autoupdatingCurrent,
@@ -155,13 +159,33 @@ package final class Monitor {
       problem = "History not saved"
       if waiting.count > 10_000 { waiting.removeFirst(waiting.count - 10_000) }
     }
+    if places.contains(.window), let lookUp { await addNames(with: lookUp, at: now) }
     guard !places.isEmpty, nextLoad.map({ ContinuousClock.now >= $0 }) ?? true else { return }
     let began = ContinuousClock.now
     await load(at: now)
     // A long history takes longer to read, and is then read less often.
     let took = began.duration(to: .now)
-    nextLoad = took > .milliseconds(20) ? .now + took * Self.rest : nil
+    let pause = took * Self.rest
+    // A table takes more to draw than the panel, so the window follows every second look.
+    let least = places.contains(.window) ? shown * 3 / 2 : .zero
+    nextLoad = .now + max(pause, least)
   }
+
+  /// A few at a time, and only while somebody looks.
+  private func addNames(with lookUp: @escaping @Sendable (Address) async -> String?, at now: Date)
+    async
+  {
+    guard
+      let addresses = try? await history.addressesWithoutHost(
+        since: now - 86400, limit: Self.mostLookUps), !addresses.isEmpty
+    else { return }
+    await withTaskGroup(of: (Address, String?).self) { group in
+      for address in addresses { group.addTask { (address, await lookUp(address)) } }
+      for await (address, name) in group { try? await history.setHost(name ?? "", of: address) }
+    }
+  }
+
+  package func forgetNames() async { try? await history.removeHosts() }
 
   private func reload() {
     loading?.cancel()
@@ -202,7 +226,7 @@ package final class Monitor {
         PeerRow(
           peer: peer, program: names[peer.program] ?? "",
           open: open[.init(program: peer.program, peer: peer.peer)] ?? 0,
-          words: Words.address(peer.peer))
+          words: peer.host ?? Words.address(peer.peer))
       }
       // Only what changed is told, or every view would be drawn again each second.
       if self.peers != rows { self.peers = rows }

@@ -36,15 +36,15 @@ private actor Crowd: Watching {
 /// Runs for the minutes in `WHOGOES_SOAK` and measures this process. Takes too long for every change.
 @MainActor
 struct SoakTests {
-  nonisolated private static let minutes = ProcessInfo.processInfo.environment["WHOGOES_SOAK"]
+  nonisolated fileprivate static let minutes = ProcessInfo.processInfo.environment["WHOGOES_SOAK"]
     .flatMap(Double.init)
 
-  private struct Use {
+  fileprivate struct Use {
     let memory: Double
     let processor: Double
   }
 
-  private static func use() -> Use {
+  fileprivate static func use() -> Use {
     var info = rusage_info_v4()
     // SAFETY: the version is that of the structure.
     withUnsafeMutablePointer(to: &info) { pointer in
@@ -97,5 +97,28 @@ struct SoakTests {
     print("soak: \(Int(first.memory)) MB to \(Int(last.memory)) MB, \(share) percent of a core")
     #expect(last.memory - first.memory < 15)
     #expect(last.memory < 250)
+  }
+}
+
+/// Answers of macOS once piled up behind a slow reader, and what they were made of was never freed. That took 13 MB a
+/// second.
+@MainActor
+struct FloodTests {
+  @Test(.enabled(if: SoakTests.minutes != nil)) func a_watcher_that_is_asked_without_a_pause()
+    async throws
+  {
+    let watcher = Watcher()
+    await watcher.start()
+    let before = SoakTests.use().memory
+    let began = ContinuousClock.now
+    var asked = 0
+    while began.duration(to: .now) < .seconds(15), SoakTests.use().memory < before + 1000 {
+      _ = await watcher.take(at: Date())
+      asked += 1
+    }
+    let after = SoakTests.use().memory
+    await watcher.stop()
+    print("flood: asked \(asked) times, \(Int(before)) MB to \(Int(after)) MB")
+    #expect(after - before < 30)
   }
 }

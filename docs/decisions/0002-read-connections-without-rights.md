@@ -9,6 +9,8 @@ There is no Apple developer membership, so there is no Network Extension. macOS 
 - The private framework NetworkStatistics tells about each socket as soon as it exists, with its counters, and tells when it closes. Without an entitlement it does so only for processes of the same user.
 - `/usr/bin/nettop` has that entitlement and shows every process, also to a user without administrator rights. It looks at intervals. In its default mode it took 35 percent of a slow core with a sample every five seconds, and with `-c` less than 1 percent. It writes the same on macOS 15.8, 26.7, 27.0 and 27.2.
 
+The framework also keeps the name of the host with a connection, as `domainName` of `NWStatsConnSnapshot`. Its manager refuses to start with "not permitted" without the entitlement, whatever is asked of it. So the name a program asked for cannot be had this way.
+
 `lsof` and `proc_pidfdinfo` have to be asked again and again, know no amounts and miss short connections.
 
 ## Decision

@@ -41,7 +41,11 @@ package struct PeerTotal: Sendable, Hashable, Identifiable {
   package let id: Int64
   package let program: String
   package let peer: Peer
+  /// The name that was looked up from the address. It says what the owner of the address wrote down, and not what a
+  /// program asked for.
   package let host: String?
+  package let owner: String?
+  package let country: String?
   package let via: String?
   package let isIncoming: Bool
   package let connections: Int
@@ -50,13 +54,16 @@ package struct PeerTotal: Sendable, Hashable, Identifiable {
   package let last: Date
 
   package init(
-    id: Int64, program: String, peer: Peer, host: String?, via: String?, isIncoming: Bool,
+    id: Int64, program: String, peer: Peer, host: String?, owner: String? = nil,
+    country: String? = nil, via: String?, isIncoming: Bool,
     connections: Int, total: Total, first: Date, last: Date
   ) {
     self.id = id
     self.program = program
     self.peer = peer
     self.host = host
+    self.owner = owner
+    self.country = country
     self.via = via
     self.isIncoming = isIncoming
     self.connections = connections
@@ -76,17 +83,19 @@ package struct News: Sendable, Equatable {
 
 /// Which program talked to whom, on the disk of the user and nowhere else.
 package actor History {
-  private static let version: Int64 = 2
+  private static let version: Int64 = 3
   /// Amounts are kept per quarter of an hour, so that a day begins right in every time zone.
   private static let step: Int64 = 900
 
   private let database: Database
+  private let owners: Owners?
 
   package static var file: URL {
     .applicationSupportDirectory.appending(path: "Whogoes/history.sqlite")
   }
 
-  package init(file: URL, isReadOnly: Bool = false) throws {
+  package init(file: URL, isReadOnly: Bool = false, owners: Owners? = nil) throws {
+    self.owners = owners
     if !isReadOnly {
       let folder = file.deletingLastPathComponent()
       let owner = [FileAttributeKey.posixPermissions: 0o700]
@@ -118,6 +127,7 @@ package actor History {
       try database.run("PRAGMA foreign_keys = ON")
       if found == 0 { try Self.create(in: database) }
       if found == 1 { try Self.improve(database) }
+      if found == 1 || found == 2 { try Self.addOwners(to: database, from: owners) }
     }
     self.database = database
   }
@@ -134,7 +144,7 @@ package actor History {
         CREATE TABLE peer (id INTEGER PRIMARY KEY,
           program INTEGER NOT NULL REFERENCES program ON DELETE CASCADE,
           address TEXT NOT NULL, port INTEGER NOT NULL, transport TEXT NOT NULL, reach TEXT NOT NULL,
-          host TEXT, via TEXT, incoming INTEGER NOT NULL, first INTEGER NOT NULL,
+          host TEXT, owner TEXT, country TEXT, via TEXT, incoming INTEGER NOT NULL, first INTEGER NOT NULL,
           last INTEGER NOT NULL, UNIQUE (program, address, port, transport)) STRICT
         """)
       try database.run(
@@ -159,6 +169,40 @@ package actor History {
     }
   }
 
+  private static func addOwners(to database: Database, from owners: Owners?) throws {
+    try database.transaction {
+      try database.run("ALTER TABLE peer ADD COLUMN owner TEXT")
+      try database.run("ALTER TABLE peer ADD COLUMN country TEXT")
+      for row in try database.run("SELECT DISTINCT address FROM peer") {
+        guard let owner = row[0].text.flatMap({ Address($0) }).flatMap({ owners?.owner(of: $0) })
+        else { continue }
+        try database.run(
+          "UPDATE peer SET owner = ?, country = ? WHERE address = ?",
+          [.text(owner.name), .text(owner.country), row[0]])
+      }
+      try database.run("PRAGMA user_version = 3")
+    }
+  }
+
+  /// Addresses of the last day on the internet that no name was looked up for.
+  package func addressesWithoutHost(since start: Date, limit: Int) throws -> [Address] {
+    try database.run(
+      """
+      SELECT address, max(last) FROM peer WHERE host IS NULL AND reach = 'internet' AND last >= ?
+      GROUP BY address ORDER BY max(last) DESC LIMIT ?
+      """, [Value(start), .integer(Int64(limit))]
+    ).compactMap { $0[0].text.flatMap { Address($0) } }
+  }
+
+  /// An empty name stands for an address that has none, so that it is not asked for again.
+  package func setHost(_ host: String, of address: Address) throws {
+    try database.run(
+      "UPDATE peer SET host = ? WHERE address = ?",
+      [.text(host.printable), .text(address.description)])
+  }
+
+  package func removeHosts() throws { try database.run("UPDATE peer SET host = NULL") }
+
   @discardableResult
   package func record(_ entries: [Entry]) throws -> News {
     guard !entries.isEmpty else { return News() }
@@ -172,6 +216,7 @@ package actor History {
   private func record(_ entry: Entry, into news: inout News) throws {
     let (program, peer) = (entry.program, entry.peer)
     let (programRow, isNewProgram) = try row(of: program, at: entry.first)
+    let owner = peer.address.flatMap { owners?.owner(of: $0) }
     let place: [Value] = [
       programRow, .text(peer.address?.description ?? ""), .integer(Int64(peer.port)),
       .text(peer.transport.rawValue),
@@ -181,15 +226,19 @@ package actor History {
     ).isEmpty
     let peerRow = try database.run(
       """
-      INSERT INTO peer (program, address, port, transport, reach, via, incoming, first, last)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO peer (program, address, port, transport, reach, via, incoming, first, last, owner,
+        country, host)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
+        (SELECT host FROM peer WHERE address = ?2 AND host IS NOT NULL LIMIT 1))
       ON CONFLICT (program, address, port, transport) DO UPDATE SET last = max(last, excluded.last),
-        via = coalesce(excluded.via, via), incoming = excluded.incoming
+        via = coalesce(excluded.via, via), incoming = excluded.incoming,
+        owner = excluded.owner, country = excluded.country
       RETURNING id
       """,
       place + [
         .text(peer.address.map { Reach($0).rawValue } ?? ""), Value(entry.via),
         .integer(entry.isIncoming ? 1 : 0), Value(entry.first), Value(entry.last),
+        Value(owner?.name), Value(owner?.country),
       ])
     let time = Int64(entry.last.timeIntervalSince1970) / Self.step * Self.step
     try database.run(
@@ -300,7 +349,7 @@ package actor History {
       SELECT peer.id, program.key, peer.address, peer.port, peer.transport, peer.host, peer.via,
         peer.incoming, CAST(total(usage.connections) AS INTEGER),
         CAST(min(total(usage.received), 9e18) AS INTEGER), CAST(min(total(usage.sent), 9e18) AS INTEGER),
-        max(usage.partial), peer.first, peer.last
+        max(usage.partial), peer.first, peer.last, peer.owner, peer.country
       FROM program JOIN peer ON peer.program = program.id JOIN usage ON usage.peer = peer.id
       WHERE usage.time >= ? AND (? IS NULL OR program.key = ?) AND \(condition)
       GROUP BY peer.id ORDER BY peer.last DESC, peer.id LIMIT ?
@@ -312,7 +361,8 @@ package actor History {
         peer: Peer(
           address: Address(row[2].text ?? ""), port: UInt16(clamping: row[3].integer ?? 0),
           transport: Transport(rawValue: row[4].text ?? "") ?? .tcp),
-        host: row[5].text, via: row[6].text, isIncoming: row[7].integer == 1,
+        host: row[5].text.flatMap { $0.isEmpty ? nil : $0 }, owner: row[14].text,
+        country: row[15].text, via: row[6].text, isIncoming: row[7].integer == 1,
         connections: Int(row[8].integer ?? 0), total: Self.total(row[9...11]),
         first: Self.date(row[12]), last: Self.date(row[13]))
     }
@@ -340,11 +390,12 @@ package actor History {
     let part = """
       (instr(lower(program.name), lower(?)) OR instr(lower(coalesce(program.path, '')), lower(?))
         OR instr(lower(coalesce(peer.host, '')), lower(?)) OR instr(peer.address, lower(?))
+        OR instr(lower(coalesce(peer.owner, '')), lower(?))
         OR CAST(peer.port AS TEXT) = ? OR peer.transport = lower(?))
       """
     return (
       words.map { _ in part }.joined(separator: " AND "),
-      words.flatMap { Array(repeating: Value.text(String($0)), count: 6) }
+      words.flatMap { Array(repeating: Value.text(String($0)), count: 7) }
     )
   }
 

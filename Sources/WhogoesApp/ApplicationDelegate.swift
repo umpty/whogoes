@@ -48,6 +48,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     popover.contentViewController = NSHostingController(
       rootView: PanelView(monitor: monitor, actions: actions))
     showRate()
+    followNames()
     running = Task { await monitor.run() }
   }
 
@@ -70,11 +71,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
   /// A history that cannot be read is put aside, never deleted.
   private func openHistory() -> History? {
     do {
-      return try History(file: History.file)
+      return try History(file: History.file, owners: Self.owners())
     } catch let error as StorageError where error.isDamaged {
       do {
         try DamagedHistory.putAside(History.file, at: Date())
-        return try History(file: History.file)
+        return try History(file: History.file, owners: Self.owners())
       } catch {
         tell("The history cannot be read", "\(error)")
       }
@@ -82,6 +83,26 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
       tell("The history cannot be opened", "\(error)")
     }
     return nil
+  }
+
+  /// Without the table everything works, and nobody is named as the owner of an address.
+  private static func owners() -> Owners? {
+    guard let file = Bundle.main.url(forResource: "owners", withExtension: "xz"),
+      let data = try? Data(contentsOf: file)
+    else { return nil }
+    return try? Owners(packed: data)
+  }
+
+  /// Names are only asked for as long as the user wants them, and are forgotten when he does not any more.
+  private func followNames() {
+    guard let monitor else { return }
+    withObservationTracking {
+      let wants = preferences.looksUpNames
+      if !wants, monitor.lookUp != nil { Task { await monitor.forgetNames() } }
+      monitor.lookUp = wants ? { @Sendable in await NameLookup.name(of: $0) } : nil
+    } onChange: { [weak self] in
+      Task { @MainActor in self?.followNames() }
+    }
   }
 
   private func tell(_ text: String, _ reason: String) {

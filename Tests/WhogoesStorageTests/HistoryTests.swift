@@ -64,6 +64,46 @@ struct HistoryTests {
     #expect(try await history.peerCount(search: "113.4") == 1)
   }
 
+  private func owners() throws -> Owners {
+    // One owner for the whole of IPv4.
+    let text = Array("whogoes owners 1 2026-12-27\n".utf8)
+    let names = Array("NL\tVoorbeeld Works".utf8)
+    return try Owners(
+      text + [UInt8(names.count)] + names + [1, 1, 0, 1, 1, 0] + [0, 0, 0, 0])
+  }
+
+  @Test func tells_the_owner_of_an_address_and_finds_it() async throws {
+    let history = try History(file: file, owners: try owners())
+    try await history.record([
+      entry("Letters", "203.0.113.5", 1), entry("Letters", "192.168.1.5", 1),
+    ])
+    let peers = try await history.peers(search: "voorbeeld")
+    #expect(peers.map(\.owner) == ["Voorbeeld Works"])
+    #expect(peers.map(\.country) == ["NL"])
+    #expect(peers.map(\.peer.address?.description) == ["203.0.113.5"])
+  }
+
+  @Test func a_name_that_was_looked_up_stays_until_it_is_not_wanted() async throws {
+    let history = try History(file: file)
+    try await history.record([
+      entry("Letters", "203.0.113.5", 1), entry("Letters", "203.0.113.6", 1),
+      entry("Letters", "192.168.1.5", 1),
+    ])
+    let open = try await history.addressesWithoutHost(since: noon - 60, limit: 9)
+    #expect(Set(open.map(\.description)) == ["203.0.113.5", "203.0.113.6"])
+    try await history.setHost("mail.example.com", of: open[0])
+    try await history.setHost("", of: open[1])
+    #expect(try await history.addressesWithoutHost(since: noon - 60, limit: 9).isEmpty)
+    let named = try await history.peers(search: "mail.example")
+    #expect(named.map(\.host) == ["mail.example.com"])
+    #expect(try await history.peers().compactMap(\.host).count == 1)
+    // Another program that talks to the same address gets the name without a question.
+    try await history.record([entry("Maps", open[0].description, 1)])
+    #expect(try await history.peers(search: "maps").map(\.host) == ["mail.example.com"])
+    try await history.removeHosts()
+    #expect(try await history.peers().compactMap(\.host).isEmpty)
+  }
+
   @Test func finds_programs_addresses_and_ports() async throws {
     let history = try History(file: file)
     try await history.record([
@@ -191,7 +231,8 @@ struct HistoryTests {
     ]
     try process.run()
     process.waitUntilExit()
-    let history = try History(file: file)
+    let history = try History(file: file, owners: try owners())
+    #expect(Set(try await history.peers().map(\.owner)) == ["Voorbeeld Works"])
     let before = try await history.programs()
     #expect(before.map(\.program.signer) == [.unknown, .developer(team: "FGHIJ67890", name: nil)])
     try await history.record([signed(.store(team: "ABCDE12345"))])

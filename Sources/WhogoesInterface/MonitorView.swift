@@ -164,8 +164,15 @@ package struct PeerList: View {
   private var table: some View {
     Table(steady.arrange(monitor.peers, by: order), selection: $chosen, sortOrder: $order) {
       TableColumn("Address", value: \.address) { row in
-        Text(row.words).foregroundStyle(row.peer.peer.address == nil ? .secondary : .primary)
-          .lineLimit(1).truncationMode(.middle).help(row.words)
+        HStack(spacing: Theme.Space.tiny) {
+          Text(row.words).foregroundStyle(row.peer.peer.address == nil ? .secondary : .primary)
+            .lineLimit(1).truncationMode(.middle)
+          if row.peer.host != nil {
+            Image(systemName: "magnifyingglass").imageScale(.small).foregroundStyle(.secondary)
+              .accessibilityLabel("Looked up")
+          }
+        }
+        .help(Words.whole(row.peer))
       }
       .width(min: 112, ideal: 168)
       TableColumn(
@@ -175,6 +182,16 @@ package struct PeerList: View {
         Text(monitor.selection == nil ? row.program : row.via).lineLimit(1)
       }
       .width(min: 72, ideal: 136)
+      TableColumn("Owner", value: \.owner) { row in
+        HStack(spacing: Theme.Space.tiny) {
+          Text(row.owner).lineLimit(1).help(row.owner)
+          if let country = row.peer.country, !country.isEmpty {
+            Text(country).font(.callout).foregroundStyle(.secondary)
+              .help(words.country(country))
+          }
+        }
+      }
+      .width(min: 72, ideal: 152)
       TableColumn("Port", value: \.port) { row in
         HStack(spacing: Theme.Space.tiny) {
           Text(Words.port(row.peer.peer)).font(Theme.figures).lineLimit(1)

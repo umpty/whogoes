@@ -57,7 +57,7 @@ whogoes watch
 - It does not block anything yet. It shows.
 - Connections of your own programs are seen at once and counted to the last byte, also when they last a moment.
 - Programs of the system and of other users are looked at with `nettop`, a part of macOS: every five seconds while whogoes is open, every ten seconds otherwise. A connection of theirs that is shorter can be missed, and what it carried after the last look is not counted.
-- Addresses, not names. macOS does not tell which name a program asked for.
+- Addresses, not names. macOS keeps the name that a program asked for and tells it only to its own programs. Beside each address stands its owner and the country where that is registered, from a table in the application. The machine can stand somewhere else.
 - A program that sends to many addresses from one socket, as DNS does, is shown with an unknown address.
 - An amount that macOS does not tell is shown as unknown, not as zero.
 - Amounts are what whogoes counted while it ran. What stays inside this Mac is left out.
@@ -66,9 +66,11 @@ whogoes watch
 
 ## Configuration
 
-Settings has: open at login, the speed in the menu bar, how long the history is kept (30 days, 90 days or a year), and a button that deletes it.
+Settings has: open at login, the speed in the menu bar, names of addresses, how long the history is kept (30 days, 90 days or a year), and a button that deletes it.
 
-The history lies in `~/Library/Application Support/Whogoes`, readable by you only. Time Machine leaves it out. whogoes itself never opens a connection.
+The history lies in `~/Library/Application Support/Whogoes`, readable by you only. Time Machine leaves it out.
+
+whogoes itself opens no connection, with one exception that is off until you switch it on: Look Up Names of Addresses asks the resolver of your Mac for the name of each address on the internet while the window is open. Your resolver then sees these questions. A name that was found this way has a magnifying glass. It says what the owner of the address wrote down, which is often not the name that the program asked for. Switched off again, the names are deleted.
 
 ## Development
 
@@ -81,4 +83,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The table of owners in `data` comes from [iptoasn.com](https://iptoasn.com), which put it in the public domain under the [PDDL](https://opendatacommons.org/licenses/pddl/1-0/).
