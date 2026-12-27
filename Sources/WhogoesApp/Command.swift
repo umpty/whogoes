@@ -11,7 +11,7 @@ struct Command: AsyncParsableCommand {
     commandName: "whogoes",
     abstract: "Shows which programs on your Mac connect to where",
     discussion: """
-      Without a command it starts the application.
+      The application is started without a command.
 
       Example: whogoes connections --since 7d --search 443
 
@@ -20,6 +20,11 @@ struct Command: AsyncParsableCommand {
     version: "0.1.0",
     subcommands: [Programs.self, Connections.self, Watch.self]
   )
+
+  static func refuse(_ reason: String) -> Never {
+    _ = try? FileDescriptor.standardError.writeAll("whogoes: \(reason)\n\(helpMessage())\n".utf8)
+    exit(withError: ExitCode(2))
+  }
 
   static func start() async {
     do {

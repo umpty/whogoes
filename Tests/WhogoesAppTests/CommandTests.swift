@@ -89,6 +89,13 @@ struct CommandTests {
     #expect(try run("--version").output == "0.1.0\n")
   }
 
+  @Test func the_program_alone_is_no_application() throws {
+    let result = try run()
+    #expect(result.status == 2)
+    #expect(result.error.contains("Open whogoes.app"))
+    #expect(!FileManager.default.fileExists(atPath: home.appending(path: "Library").path))
+  }
+
   @Test func ages_are_read() {
     #expect(Age(argument: "30m")?.seconds == 1800)
     #expect(Age(argument: "7d")?.seconds == 604_800)
