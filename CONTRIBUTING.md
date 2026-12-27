@@ -45,6 +45,8 @@ A package is only passed on after the long run with the window open, in which me
 WHOGOES_SOAK=36 swift test --filter SoakTests
 ```
 
+`live/blocking.sh` blocks for real and then kills, stops, updates and removes the helper. It changes the network of the Mac it runs on, so it only runs in a virtual Mac that is thrown away. System Integrity Protection has to be on there, as on a normal Mac.
+
 Never put what whogoes shows on a real Mac into a test, a picture or an issue: it says what somebody does all day.
 
 ## Deviations

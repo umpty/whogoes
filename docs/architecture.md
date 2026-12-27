@@ -17,6 +17,8 @@ It opens no network connection. The live test looks for one. Only when the user 
 | `WhogoesCore` | Values and rules: addresses and networks, programs, the reader of `nettop`, and the ledger that turns counters into what was added. No system calls | Foundation for dates |
 | `WhogoesStorage` | The history in SQLite | `WhogoesCore` |
 | `WhogoesSystem` | `Watcher`, which joins both sources, and the look at processes and signatures. Behind the protocol `Watching` | `WhogoesCore` |
+| `WhogoesGuard` | Everything that blocks: the filter, the resolver, the settings, what is kept, and the channel to the helper | `WhogoesCore` |
+| `WhogoesHelper` | The helper: it installs, runs, turns off and removes what is in `WhogoesGuard` | `WhogoesCore`, `WhogoesGuard` |
 | `WhogoesInterface` | `Monitor`, which owns what is shown, and the views | `WhogoesCore`, `WhogoesStorage` |
 | `WhogoesApp` | The menu bar, the windows and the command line, in one program | All |
 
@@ -57,9 +59,12 @@ A history of a newer version is refused and left alone. One that is damaged gets
 | The truth of the list | A helper that works for another program | Any program can start another | The wrong program is shown | The one that is responsible is named under Via |
 | The reader | Names and paths in the terminal and the window | Any program | Control characters that move the cursor or turn the text around | They are replaced in one place |
 | The reader | A name that was looked up | Whoever owns the address | A name that belongs to somebody else | It has a sign and the address beside it, and only what is a name in DNS is taken |
+| The network of this Mac | The socket of the helper | Every program of this Mac | Rules from somebody else | The kernel says who asks before a byte is read. Only the user who installed it and the administrator are heard |
+| The network of this Mac | A list of others | Whoever makes the list | A list that takes the network away | Read with suspicion: nothing wide, nothing private, no top level domain. An empty or too long one changes nothing |
+| Names | Answers to questions | The network | A forged answer | A port and a number for each question, and the question has to come back in the answer |
 | The application | Output of `nettop` | A new version of macOS, names of programs | Lines that make it fail or lie | Read by column names. What cannot be read is unknown. A test with random lines |
 
-Out of scope: a program that runs as the same user, which can read the history, or as root, which can hide.
+Out of scope: a program that runs as the same user, which can read the history and change the rules, or as root, which can hide.
 
 ## Constraints
 

@@ -52,9 +52,41 @@ whogoes watch
 
 `programs` and `connections` read the history. `watch` shows connections as they are made, also without the application. `--json` writes one object per line. Exit codes: 0 success, 1 failure, 2 wrong usage.
 
+### Blocking
+
+Blocking needs a helper that runs as the administrator. Without it whogoes only shows.
+
+```sh
+sudo /Applications/whogoes.app/Contents/MacOS/whogoes-helper install "$(id -u)" /Applications/whogoes.app
+whogoes block 203.0.113.0/24
+whogoes block 203.0.113.7 --ports 6881-6889 --transport udp --for 2h
+whogoes block example.com
+whogoes allow www.example.com
+whogoes blocklist hosts.txt
+whogoes rules
+whogoes unblock example.com
+whogoes status
+```
+
+A rule counts for the whole Mac. The narrowest rule decides, and of two that are as narrow the one that blocks. A rule of yours always counts more than a list. `status` tries to reach something that is always blocked, and says what came of it.
+
+**It does not ask before the first connection of a program, and it cannot block a program or a domain for one program only.** macOS allows that only with an entitlement of Apple. What else gets past it:
+
+- A program that brings its own encrypted DNS does not ask this Mac for names, so a blocked domain does not stop it. Its address does.
+- An address that a program knew before its domain was blocked can still be used, unless the address is blocked too.
+- Until the helper has started after a restart of the Mac, nothing is blocked.
+- Another program that takes over the packet filter or the settings for names. `status` notices that.
+
+**One switch turns everything off:** `whogoes off`. When the helper does not answer, or the application does not start:
+
+```sh
+sudo /Library/PrivilegedHelperTools/io.github.umpty.whogoes off
+```
+
+`remove` in place of `off` takes the helper away, and its rules with it. When the application is gone for ten minutes the helper removes itself.
+
 ### What it sees and what it does not
 
-- It does not block anything yet. It shows.
 - Connections of your own programs are seen at once and counted to the last byte, also when they last a moment.
 - Programs of the system and of other users are looked at with `nettop`, a part of macOS: every five seconds while whogoes is open, every ten seconds otherwise. A connection of theirs that is shorter can be missed, and what it carried after the last look is not counted.
 - Addresses, not names. macOS keeps the name that a program asked for and tells it only to its own programs. Beside each address stands its owner and the country where that is registered, from a table in the application. The machine can stand somewhere else.
