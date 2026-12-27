@@ -76,7 +76,9 @@ package struct PeerList: View {
         header(program)
         Divider()
       }
-      if monitor.peers.isEmpty {
+      if !monitor.hasLoaded {
+        Color.clear
+      } else if monitor.peers.isEmpty {
         ContentUnavailableView(
           monitor.search.isEmpty ? "No Connections" : "No Results",
           systemImage: monitor.search.isEmpty ? "network" : "magnifyingglass")

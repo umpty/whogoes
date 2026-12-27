@@ -102,6 +102,9 @@ package final class Monitor {
   /// Finds the name of an address, or nothing when it has none. Missing as long as the user did not ask for names.
   @ObservationIgnored package var lookUp: (@Sendable (Address) async -> String?)?
   private static let mostLookUps = 8
+  @ObservationIgnored package private(set) var naming: Task<Void, Never>?
+  /// Grows with each wish for another list, so that an answer to an older wish is not shown.
+  @ObservationIgnored private var wish = 0
 
   package init(
     watching: any Watching, history: History, calendar: Calendar = .autoupdatingCurrent,
@@ -147,10 +150,12 @@ package final class Monitor {
     let isDue = lastWrite.map { now.timeIntervalSince($0) >= Self.writeInterval } ?? true
     guard !places.isEmpty || isDue else { return }
     lastWrite = now
+    // Taken away before the write, so that another tick in the meantime, as when quitting, does not write them again.
+    let batch = waiting
+    waiting = []
     do {
-      let news = try await history.record(waiting)
-      await tell(news, about: waiting, at: now)
-      waiting = []
+      let news = try await history.record(batch)
+      await tell(news, about: batch, at: now)
       if lastRemoval.map({ now.timeIntervalSince($0) > 3600 }) ?? true {
         try await history.remove(before: now - Double(keeps().rawValue) * 86400)
         lastRemoval = now
@@ -158,9 +163,16 @@ package final class Monitor {
       if problem != nil { problem = nil }
     } catch {
       problem = "History not saved"
+      waiting = batch + waiting
       if waiting.count > 10_000 { waiting.removeFirst(waiting.count - 10_000) }
     }
-    if places.contains(.window), let lookUp { await addNames(with: lookUp, at: now) }
+    if places.contains(.window), let lookUp, naming == nil {
+      // Beside the watching, because a resolver that does not answer takes half a minute.
+      naming = Task {
+        await addNames(with: lookUp, at: now)
+        naming = nil
+      }
+    }
     guard !places.isEmpty, nextLoad.map({ ContinuousClock.now >= $0 }) ?? true else { return }
     let began = ContinuousClock.now
     await load(at: now)
@@ -182,7 +194,9 @@ package final class Monitor {
     else { return }
     await withTaskGroup(of: (Address, String?).self) { group in
       for address in addresses { group.addTask { (address, await lookUp(address)) } }
-      for await (address, name) in group { try? await history.setHost(name ?? "", of: address) }
+      for await (address, name) in group where self.lookUp != nil {
+        try? await history.setHost(name ?? "", of: address)
+      }
     }
   }
 
@@ -198,6 +212,7 @@ package final class Monitor {
   }
 
   private func reload() {
+    wish += 1
     loading?.cancel()
     loading = Task { await load(at: Date()) }
   }
@@ -208,22 +223,23 @@ package final class Monitor {
       if places.contains(.panel) {
         latestRecent = try await history.programs(since: Span.today.start(at: now, in: calendar))
         arrange()
-        hasLoaded = true
       }
       guard places.contains(.window) else { return }
+      let wish = wish
       var programs = try await history.programs(since: start, search: search)
-      var peers = try await history.peers(
+      let peers = try await history.peers(
         of: selection, since: start, search: search, limit: Self.mostPeers)
-      if Task.isCancelled { return }
       // A choice that a search or a span leaves nothing of would show an empty window beside a full list.
-      if let chosen = selection, !programs.contains(where: { $0.id == chosen }) {
+      if wish == self.wish, let chosen = selection, !programs.contains(where: { $0.id == chosen }) {
+        // This is a wish as well, and what is loaded now is thrown away for it.
         selection = nil
-        peers = try await history.peers(since: start, search: search, limit: Self.mostPeers)
+        return
       }
       let count =
         peers.count < Self.mostPeers
         ? peers.count
         : try await history.peerCount(of: selection, since: start, search: search)
+      guard wish == self.wish else { return }
       if peerCount != count { peerCount = count }
       programs.sort { first, second in
         first.total.amount.total != second.total.amount.total
@@ -275,8 +291,4 @@ package final class Monitor {
 
   package var title: String { chosen?.program.name ?? "All Programs" }
   package var chosen: ProgramTotal? { programs.first { $0.id == selection } }
-
-  package func isOpen(_ program: Program.ID) -> Bool {
-    open.keys.contains { $0.program == program }
-  }
 }

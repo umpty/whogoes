@@ -148,6 +148,7 @@ enum Made {
     monitor.show(.panel)
     monitor.show(.window)
     await monitor.tick(at: noon)
+    await monitor.naming?.value
     await monitor.load(at: noon)
     return monitor
   }

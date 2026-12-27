@@ -33,6 +33,8 @@ struct MonitorTests {
     monitor.selection = Made.program("Letterbox").id
     monitor.search = "songbird"
     await monitor.load(at: Made.noon)
+    // Giving up the choice is a new wish, which is loaded next.
+    await monitor.load(at: Made.noon)
     #expect(monitor.selection == nil)
     #expect(monitor.peers.map(\.program) == ["Songbird Station"])
   }
@@ -94,6 +96,51 @@ struct MonitorTests {
     #expect(monitor.programs.isEmpty)
   }
 
+  @Test func two_ticks_at_once_write_everything_once() async throws {
+    let entry = Made.entry(Made.program("Letterbox"), "203.0.113.1", 100, 0)
+    let history = try History(file: Made.file())
+    let monitor = Monitor(
+      watching: Script([watched([entry]), watched([])]), history: history, calendar: Made.calendar)
+    monitor.show(.window)
+    async let first: Void = monitor.tick(at: Made.noon)
+    async let second: Void = monitor.tick(at: Made.noon + 1)
+    _ = await (first, second)
+    #expect(try await history.programs().map(\.total.amount.received) == [100])
+  }
+
+  @Test func a_resolver_that_does_not_answer_holds_nothing_up() async throws {
+    let program = Made.program("Letterbox")
+    let monitor = Monitor(
+      watching: Script([
+        watched([Made.entry(program, "203.0.113.1", 5, 0)]),
+        watched([Made.entry(program, "203.0.113.1", 7, 0)]),
+      ]), history: try History(file: Made.file()), calendar: Made.calendar)
+    monitor.lookUp = { _ in
+      try? await Task.sleep(for: .seconds(3600))
+      return nil
+    }
+    monitor.show(.window)
+    await monitor.tick(at: Made.noon)
+    await monitor.tick(at: Made.noon + 1)
+    await monitor.load(at: Made.noon + 1)
+    #expect(monitor.peers.map(\.received) == [12])
+    monitor.naming?.cancel()
+  }
+
+  @Test func the_answer_to_an_older_wish_is_not_shown() async throws {
+    let monitor = try await Made.monitor()
+    for _ in 0..<20 {
+      async let old: Void = monitor.load(at: Made.noon)
+      await Task.yield()
+      monitor.selection = Made.program("Letterbox").id
+      await old
+      await monitor.load(at: Made.noon)
+      #expect(Set(monitor.peers.map(\.program)) == ["Letterbox"])
+      monitor.selection = nil
+      await monitor.load(at: Made.noon)
+    }
+  }
+
   /// An alarm that was called off once woke the loop, which called off the next one, and so on without a rest.
   @Test func rests_between_two_looks() async throws {
     let script = Script([])
@@ -143,6 +190,7 @@ struct MonitorTests {
     #expect(monitor.peers.map(\.words) == ["203.0.113.1"])
     monitor.lookUp = { _ in "mail.example.com" }
     await monitor.tick(at: Made.noon + 1)
+    await monitor.naming?.value
     await monitor.load(at: Made.noon + 1)
     #expect(monitor.peers.map(\.words) == ["mail.example.com"])
     #expect(Words.whole(monitor.peers[0].peer).contains("203.0.113.1"))

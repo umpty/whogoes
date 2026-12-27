@@ -219,7 +219,7 @@ struct HistoryTests {
     #expect(programs.first?.total.amount.received == 2)
   }
 
-  @Test func a_history_of_version_1_is_taken_over() async throws {
+  @Test(arguments: [1, 2]) func an_older_history_is_taken_over(_ version: Int) async throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/sqlite3")
@@ -246,7 +246,8 @@ struct HistoryTests {
       INSERT INTO peer VALUES (2, 2, '203.0.113.6', 443, 'tcp', 'internet', NULL, NULL, 0,
         1799990000, 1799990000);
       INSERT INTO usage VALUES (1, 1799990000, 1, 70, 7, 0), (2, 1799990000, 1, 9, 9, 0);
-      PRAGMA user_version = 1;
+      \(version == 2 ? "ALTER TABLE program ADD COLUMN former TEXT; UPDATE program SET signer = 'unknown' WHERE id = 1; UPDATE program SET signer = 'developer:FGHIJ67890' WHERE id = 2;" : "")
+      PRAGMA user_version = \(version);
       """,
     ]
     try process.run()
