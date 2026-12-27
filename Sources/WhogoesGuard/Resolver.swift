@@ -6,8 +6,10 @@ package import WhogoesCore
 /// Answers questions for names on this Mac: it refuses what is blocked and passes everything else on to the resolvers
 /// that the network gave.
 package final class Resolver: Sendable {
-  /// This name exists only here, so whoever gets an answer to it asked us.
+  /// Names below this one exist only here, so whoever gets an answer to one asked us.
   package static let canary = "whogoes-check.internal"
+  /// A new name each time, because macOS remembers what it was told about the last one.
+  package static var freshCanary: String { "\(UInt32.random(in: 0 ... .max)).\(canary)" }
   package static let canaryAddress = Address(v4: 0xc000_0235)
 
   private static let mostWaiting = 256
@@ -108,7 +110,9 @@ package final class Resolver: Sendable {
   /// What is answered here: refused names and our own.
   private func own(_ question: DomainMessage) -> [UInt8]? {
     guard let name = question.name else { return nil }
-    if name.description == Self.canary { return question.answered(with: Self.canaryAddress) }
+    if name.description.hasSuffix(Self.canary) {
+      return question.answered(with: Self.canaryAddress)
+    }
     return state.withLock { $0.names.blocks(name) } ? question.refused(.missing) : nil
   }
 
@@ -218,7 +222,8 @@ package final class Resolver: Sendable {
 
   /// Asks the resolver at `port` for the canary, as anybody would.
   package static func answers(at port: UInt16, within seconds: Double) -> Bool {
-    guard let question = DomainMessage.question(for: canary, identifier: .random(in: 0 ... .max)),
+    guard
+      let question = DomainMessage.question(for: freshCanary, identifier: .random(in: 0 ... .max)),
       let socket = try? Socket(AF_INET, SOCK_DGRAM),
       (try? socket.connect(Socket.Place(Address(v4: 0x7f00_0001), port: port))) != nil,
       (try? socket.write(question.bytes)) != nil,

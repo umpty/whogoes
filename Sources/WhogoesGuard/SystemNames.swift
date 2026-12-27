@@ -45,18 +45,36 @@ package final class SystemNames {
     else { throw Refused() }
   }
 
-  package func leave() { SCDynamicStoreRemoveValue(store, Self.service) }
+  package func leave() {
+    SCDynamicStoreRemoveValue(store, Self.service)
+    Self.forget()
+  }
+
+  /// Makes macOS forget the answers it has. Without it a name that was just blocked is still known, and one that was
+  /// just allowed is still missing.
+  package static func forget() {
+    _ = try? Tool.run("/usr/bin/dscacheutil", ["-flushcache"])
+    _ = try? Tool.run("/usr/bin/killall", ["-HUP", "mDNSResponder"])
+  }
 
   package var isAsking: Bool { SCDynamicStoreCopyValue(store, Self.service) != nil }
 
-  /// Asks as any program does. Only our resolver knows the name.
+  /// Asks as any program does. Only our resolver knows the name. A setting that was just made takes a moment.
   package static func effect() -> GuardStatus.Effect {
+    for round in 0..<4 {
+      if round > 0 { Thread.sleep(forTimeInterval: 0.5) }
+      if knowsCanary() { return .works }
+    }
+    return .fails
+  }
+
+  private static func knowsCanary() -> Bool {
     var hints = unsafe addrinfo()
     unsafe hints.ai_family = AF_INET
     var found: UnsafeMutablePointer<addrinfo>?
     // SAFETY: the list is freed at once, and only its being there counts.
-    let code = unsafe getaddrinfo(Resolver.canary, nil, &hints, &found)
+    let code = unsafe getaddrinfo(Resolver.freshCanary, nil, &hints, &found)
     if let first = unsafe found { unsafe freeaddrinfo(first) }
-    return code == 0 ? .works : .fails
+    return code == 0
   }
 }

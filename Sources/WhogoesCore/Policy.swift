@@ -66,18 +66,22 @@ package enum GuardRequest: Codable, Sendable, Equatable {
   case turn(on: Bool)
   /// The names behind addresses that were asked for since the last call.
   case names
+  /// From the helper to the part of it that answers names.
+  case resolve(Policy)
 }
 
 package enum GuardReply: Codable, Sendable, Equatable {
   case status(GuardStatus)
   case policy(Policy)
   case names([String: String])
+  case port(UInt16)
   case refused(String)
 }
 
 package enum GuardPlace {
   package static let label = "io.github.umpty.whogoes"
   package static let socket = "/var/run/io.github.umpty.whogoes.sock"
+  package static let names = "/var/run/io.github.umpty.whogoes.names.sock"
   package static let tool = "/Library/PrivilegedHelperTools/io.github.umpty.whogoes"
   package static let service = "/Library/LaunchDaemons/io.github.umpty.whogoes.plist"
   package static let folder = "/Library/Application Support/io.github.umpty.whogoes"

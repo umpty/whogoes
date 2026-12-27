@@ -26,12 +26,11 @@ check() {
 is() { if [ "$@" ]; then echo true; else echo false; fi; }
 holds() { if "$@" > /dev/null 2>&1; then echo true; else echo false; fi; }
 fails() { if "$@" > /dev/null 2>&1; then echo false; else echo true; fi; }
-# A name that is asked for the first time, so that no memory answers.
+# A name that was never asked for, so that no memory answers. sslip.io knows every name that has an address in it.
 fresh=0
 network() {
   fresh=$((fresh + 1))
-  curl --silent --output /dev/null --max-time "${1:-10}" "https://$(date +%s)-$fresh.sslip.io" 2> /dev/null
-  [ $? -ne 6 ] && curl --silent --fail --output /dev/null --max-time "${1:-10}" "https://www.iana.org/"
+  curl --silent --output /dev/null --max-time "${1:-10}" "http://n$(date +%s)x$fresh.1-1-1-1.sslip.io/"
 }
 # Seconds until the network answers again, at most 60.
 back() {
@@ -40,6 +39,7 @@ back() {
   echo $((SECONDS - start))
 }
 helper() { pgrep -f "$tool run" | head -1; }
+names() { pgrep -f "$tool resolve" | head -1; }
 capture() { sudo tcpdump -n -i en0 -w "$out/$1.pcap" "$2" 2> /dev/null & sleep 2; }
 packets() {
   sleep 2
@@ -81,6 +81,7 @@ check "taken back, it answers again" "$(holds curl --silent --output /dev/null -
 python3 -c '
 import socket, time
 s = socket.create_connection(("8.8.4.4", 443), 5)
+open("/tmp/is-open", "w").close()
 time.sleep(6)
 s.settimeout(4)
 try:
@@ -88,7 +89,7 @@ try:
     print("open" if s.recv(10) else "ended")
 except OSError as error:
     print("cut", error)' > "$out/open.txt" &
-sleep 2
+for _ in $(seq 100); do [ -e /tmp/is-open ] && break; sleep 0.1; done
 "$app" block 8.8.4.4 --ports 443 --transport tcp > /dev/null
 wait $! 2> /dev/null
 check "a connection that was open is cut: $(cat "$out/open.txt")" "$(holds grep -q cut "$out/open.txt")"
@@ -116,11 +117,25 @@ check "it starts again" "$(is -n "$(helper)")"
 "$app" status
 check "and blocks again" "$(is $? = 0)"
 
+echo "=== the part that answers names dies, and stands still"
+sudo kill -9 "$(names)"
+seconds=$(back)
+check "killed, the network is back after $seconds seconds" "$(is "$seconds" -le 5)"
+sleep 8
+check "and it blocks again" "$(fails curl --silent --output /dev/null --max-time 6 https://example.org)"
+sudo kill -STOP "$(names)"
+seconds=$(back)
+check "stopped, the network is back after $seconds seconds" "$(is "$seconds" -le 10)"
+sleep 8
+"$app" status
+check "and a new one blocks again" "$(is $? = 0)"
+
 echo "=== a helper that stands still"
 sudo kill -STOP "$(helper)"
 sleep 1
 seconds=$(back)
-check "stopped, the network is back after $seconds seconds" "$(is "$seconds" -le 15)"
+check "stopped, the network is back after $seconds seconds" "$(is "$seconds" -le 5)"
+check "and it still blocks" "$(fails curl --silent --output /dev/null --max-time 6 https://example.org)"
 timeout=$SECONDS
 "$app" off > "$out/off.txt" 2>&1
 echo "whogoes off said after $((SECONDS - timeout)) seconds: $(cat "$out/off.txt")"

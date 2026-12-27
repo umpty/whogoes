@@ -12,7 +12,7 @@ enum Helper {
       throw Failure(description: "The helper is not installed, so nothing is blocked")
     }
     let reply: GuardReply
-    do { reply = try GuardChannel.ask(request) } catch {
+    do { reply = try GuardChannel.ask(request, within: 12) } catch {
       throw Failure(
         description:
           "The helper does not answer. Turn everything off with: sudo \(GuardPlace.tool) off")

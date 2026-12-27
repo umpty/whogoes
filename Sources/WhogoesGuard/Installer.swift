@@ -78,7 +78,9 @@ package enum Installer {
     if !fromInside { try stopService() }
     try Filter.clear()
     try PolicyStore().removeAll()
-    for path in [GuardPlace.service, GuardPlace.tool, GuardPlace.socket]
+    for path in [
+      GuardPlace.service, GuardPlace.tool, GuardPlace.socket, GuardPlace.names,
+    ]
     where FileManager.default.fileExists(atPath: path) {
       try FileManager.default.removeItem(atPath: path)
     }

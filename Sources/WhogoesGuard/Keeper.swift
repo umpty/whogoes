@@ -12,14 +12,17 @@ package final class Keeper: Sendable {
   /// So many starts in a row that ended early, and the policy is given up.
   private static let mostStarts = 3
   private static let healthy: Double = 60
+  private static let memory: Double = 600
 
   package enum Step: Sendable { case go, remove }
 
   private struct State {
     var policy: Policy
     var problems: [String] = []
-    var resolver: Resolver?
+    /// The process that answers names, and the setting that sends macOS to it. They come and go together.
+    var answering: NamesProcess?
     var names: SystemNames?
+    var silences: [Date] = []
     var next: Date?
     var application: String?
     var missingSince: Date?
@@ -46,18 +49,32 @@ package final class Keeper: Sendable {
     Thread.detachNewThread { [self] in watch() }
   }
 
-  /// Ends this process when our own resolver does not answer. Then macOS removes the setting, and the network has its
-  /// resolver back. A thread of its own, which waits for nothing that could hang.
+  /// Takes the setting away as soon as the process that answers names is silent, and only then looks for a new one. When
+  /// this process hangs in its place, the other one goes on answering.
   private func watch() {
     var failures = 0
     while true {
-      Thread.sleep(forTimeInterval: 2)
-      guard let port = state.withLock({ $0.resolver?.port }) else {
+      Thread.sleep(forTimeInterval: 1)
+      guard let port = state.withLock({ $0.answering?.port }) else {
         failures = 0
         continue
       }
-      failures = Resolver.answers(at: port, within: 2) ? 0 : failures + 1
-      if failures >= 2 { kill(getpid(), SIGKILL) }
+      failures = Resolver.answers(at: port, within: 1.5) ? 0 : failures + 1
+      guard failures >= 2 else { continue }
+      failures = 0
+      let mayTryAgain = state.withLock { state in
+        leaveNames(&state)
+        let now = Date()
+        state.silences = state.silences.filter { now.timeIntervalSince($0) < Self.memory } + [now]
+        return state.silences.count < Self.mostStarts
+      }
+      if mayTryAgain {
+        apply()
+      } else {
+        state.withLock {
+          $0.problems = ["Names are not blocked: they were not answered three times"]
+        }
+      }
     }
   }
 
@@ -81,7 +98,7 @@ package final class Keeper: Sendable {
         if enforcement.names.isEmpty, !state.policy.showsNames {
           leaveNames(&state)
         } else {
-          try takeNames(&state, enforcement.names)
+          try takeNames(&state)
         }
       } catch {
         problems.append("\(error)")
@@ -94,22 +111,27 @@ package final class Keeper: Sendable {
     }
   }
 
-  private func takeNames(_ state: inout State, _ names: Names) throws {
+  private func takeNames(_ state: inout State) throws {
     let settings = try state.names ?? SystemNames()
-    let resolver = try state.resolver ?? Resolver()
-    resolver.use(names)
-    resolver.use(servers: settings.servers)
-    // Nobody is sent to a resolver that has not answered yet.
-    guard Resolver.answers(at: resolver.port, within: 5) else { throw SystemNames.Refused() }
-    if !settings.isAsking { try settings.ask(at: resolver.port) }
-    (state.names, state.resolver) = (settings, resolver)
+    let answering = try state.answering ?? NamesProcess()
+    do {
+      try answering.use(state.policy)
+      // Nobody is sent to a resolver that has not answered yet.
+      guard Resolver.answers(at: answering.port, within: 5) else { throw SystemNames.Refused() }
+      if !settings.isAsking { try settings.ask(at: answering.port) }
+    } catch {
+      answering.stop()
+      throw error
+    }
+    SystemNames.forget()
+    (state.names, state.answering) = (settings, answering)
   }
 
   private func leaveNames(_ state: inout State) {
     state.names?.leave()
     state.names = nil
-    state.resolver?.stop()
-    state.resolver = nil
+    state.answering?.stop()
+    state.answering = nil
   }
 
   private func letGo(_ state: inout State) {
@@ -122,7 +144,6 @@ package final class Keeper: Sendable {
     if date.timeIntervalSince(start) > Self.healthy { store.forgetStarts() }
     if state.withLock({ $0.next.map { $0 <= date } ?? false }) { apply(at: date) }
     return state.withLock { state in
-      if let names = state.names { state.resolver?.use(servers: names.servers) }
       guard let application = state.application,
         !FileManager.default.fileExists(atPath: application)
       else {
@@ -142,7 +163,8 @@ package final class Keeper: Sendable {
     switch request {
     case .status: return .status(status)
     case .policy: return .policy(state.withLock { $0.policy })
-    case .names: return .names(state.withLock { $0.resolver?.takeHosts() ?? [:] })
+    case .names: return .names(state.withLock { $0.answering?.takeHosts() ?? [:] })
+    case .resolve: return .refused("Not for this one")
     case .turn(let isOn):
       return change { $0.isOn = isOn }
     case .apply(let policy):

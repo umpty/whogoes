@@ -14,7 +14,7 @@ enum Main {
       install <user> <application>  Put the helper of this file into its place and start it
       off                           Turn everything off, also when the helper hangs
       remove                        Remove the helper and all of its rules
-      run                           What macOS starts
+      run, resolve                  What macOS and the helper itself start
 
     Example: sudo whogoes-helper off
 
@@ -28,6 +28,7 @@ enum Main {
       case ["--version"]: say(Keeper.version)
       case ["--help"], ["-h"]: say(usage)
       case ["run"]: try run()
+      case ["resolve"]: try NamesProcess.answer()
       case ["off"]:
         try Installer.turnOff()
         say("Everything is off")
