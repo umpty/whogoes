@@ -42,7 +42,6 @@ app=/Applications/whogoes.app/Contents/MacOS/whogoes
 open /Applications/whogoes.app
 sleep 14
 process=$(pgrep -x whogoes)
-check "programs of the system are listed" "$(holds jq --slurp --exit-status 'any(.path == "/usr/sbin/mDNSResponder")' <("$app" programs --json))"
 
 size=20000000
 curl --silent --fail --output "$out/file" --write-out '%{remote_ip} %{size_download}\n' \
@@ -56,6 +55,7 @@ got() { "$app" connections --json | jq --slurp --arg address "$address" 'map(sel
 own=$(got)
 echo "curl got $size bytes of content, whogoes says $own"
 check "a download is counted to within 1 percent" "$(is "$own" -ge "$size" -a "$own" -le $((size / 100 * 101)))"
+check "programs of the system are listed" "$(holds jq --slurp --exit-status 'any(.path == "/usr/sbin/mDNSResponder")' "$out/connections.json")"
 check "curl is signed by Apple and has its path" "$(holds jq --slurp --exit-status 'any(.program == "curl" and .signer == "apple" and .path == "/usr/bin/curl")' "$out/connections.json")"
 # As root it is a program of somebody else. It has to last longer than the pause between two looks.
 own_address=$(ipconfig getifaddr en0)
@@ -78,13 +78,7 @@ check "a download of root is counted, without what came after the last look" "$(
 check "it opened no connection itself" "$(is -z "$(lsof -nP -a -i -p "$process" || true)")"
 
 # Hundredths of a second of processor time of the application. The short looks of nettop come on top, 0.04 seconds each.
-used() {
-  local total=0 one
-  for one in "$process"; do
-    total=$((total + $(ps -o time= -p "$one" | awk -F'[:.]' '{ print ($1 * 60 + $2) * 100 + $3 }' || echo 0)))
-  done
-  echo "$total"
-}
+used() { ps -o time= -p "$process" | awk -F'[:.]' '{ print ($1 * 60 + $2) * 100 + $3 }' || echo 0; }
 memory() { footprint "$process" 2> /dev/null | awk '/Footprint:/ { for (i = 1; i <= NF; i++) if ($i == "Footprint:") print int($(i + 1)) " " $(i + 2); exit }'; }
 share() {
   local before after
@@ -178,27 +172,20 @@ sqlite3 "$HOME/Library/Application Support/Whogoes/history.sqlite" "UPDATE progr
 open /Applications/whogoes.app
 sleep 8
 screencapture -x "$out/question.png"
-osascript -e 'tell application "System Events" to tell process "NotificationCenter"
-  repeat with one in (entire contents of window 1)
-    try
-      if role of one is "AXGroup" and subrole of one is "AXNotificationCenterAlert" then
-        repeat with choice in actions of one
-          if description of choice is "Allow" then perform choice
-        end repeat
-      end if
-      if role of one is "AXButton" and (name of one is "Allow" or description of one is "Allow") then click one
-    end try
-  end repeat
-end tell' > "$out/question.txt" 2>&1 || true
+swiftc -swift-version 5 -suppress-warnings live/messages.swift -o "$RUNNER_TEMP/messages"
+"$RUNNER_TEMP/messages" allow > "$out/question.txt" 2>&1 || true
+cat "$out/question.txt"
 sleep 3
 cp /usr/bin/curl "$out/newcomer"
 codesign --force --sign - "$out/newcomer" 2> /dev/null
 "$out/newcomer" --silent --output /dev/null --max-time 10 https://example.com || true
-sleep 14
+for _ in $(seq 25); do
+  sleep 1
+  "$RUNNER_TEMP/messages" > "$out/message.txt" 2>&1 || true
+  if grep -q newcomer "$out/message.txt"; then break; fi
+done
 screencapture -x "$out/message.png"
-sleep 1
-delivered=$(sudo log show --last 2m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter"' 2> /dev/null | grep -c 'io.github.umpty.whogoes' || true)
-echo "lines about our message in the log of macOS: $delivered"
+check "a message names the new program" "$(holds grep -q newcomer "$out/message.txt")"
 check "it still runs after asking and telling" "$(is -n "$(pgrep -x whogoes || true)")"
 osascript -e 'tell application "whogoes" to quit' || true
 sleep 4
