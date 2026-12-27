@@ -36,6 +36,11 @@ let package = Package(
       dependencies: ["WhogoesCore"],
       swiftSettings: settings
     ),
+    .executableTarget(
+      name: "WhogoesHelper",
+      dependencies: ["WhogoesCore", "WhogoesGuard"],
+      swiftSettings: settings
+    ),
     .target(
       name: "WhogoesStorage",
       dependencies: ["WhogoesCore"],

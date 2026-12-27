@@ -134,6 +134,14 @@ package final class Socket: Sendable {
     return Socket(owning: accepted)
   }
 
+  /// Why a connection that was begun did not come about.
+  package var pendingError: Int32 {
+    var (value, size) = (Int32(0), socklen_t(MemoryLayout<Int32>.size))
+    // SAFETY: the size is that of the value.
+    unsafe _ = getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &value, &size)
+    return value
+  }
+
   /// Who is on the other side of a socket with a path.
   package var user: uid_t? {
     var (user, group) = (uid_t(), gid_t())
@@ -142,8 +150,10 @@ package final class Socket: Sendable {
   }
 
   /// Whether something can be read, or the other side is gone, within `seconds`.
-  package static func wait(for sockets: [Socket], seconds: Double) -> [Bool] {
-    var polls = sockets.map { pollfd(fd: $0.descriptor, events: Int16(POLLIN), revents: 0) }
+  package static func wait(
+    for sockets: [Socket], events: Int16 = Int16(POLLIN), seconds: Double
+  ) -> [Bool] {
+    var polls = sockets.map { pollfd(fd: $0.descriptor, events: events, revents: 0) }
     // SAFETY: the number is that of the array.
     let count = unsafe poll(&polls, nfds_t(polls.count), Int32(max(0, seconds) * 1000))
     return polls.map { count > 0 && $0.revents != 0 }
