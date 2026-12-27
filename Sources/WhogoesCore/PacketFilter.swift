@@ -1,7 +1,10 @@
 /// Writes an `Enforcement` in the language of `pf`, the packet filter of macOS.
 package enum PacketFilter {
-  /// What the kernel takes in one table. More is refused before anything is loaded.
-  package static let most = 200_000
+  /// The kernel takes 200,000 entries for all tables together, and while a list is replaced the old one and the new
+  /// one are both there. More is refused before anything is loaded.
+  package static let most = 90_000
+  /// An address that nobody has. It is always blocked, so that a try to reach it shows whether the filter works.
+  package static let canary = (address: Address(v4: 0xc000_0201), port: UInt16(9))
 
   package struct TooMany: Error, CustomStringConvertible {
     package let count: Int
@@ -16,7 +19,8 @@ package enum PacketFilter {
     let count = enforcement.blocks.reduce(0) { $0 + $1.networks.count + $1.holes.count }
     guard count <= most else { throw TooMany(count: count) }
     var tables = ""
-    var lines = ""
+    var lines =
+      "block return out quick on ! lo0 proto tcp from any to \(canary.address) port \(canary.port)\n"
     for (number, block) in enforcement.blocks.enumerated() {
       let name = "whogoes\(number)"
       let entries =

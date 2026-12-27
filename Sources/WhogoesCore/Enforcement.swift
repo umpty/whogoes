@@ -104,10 +104,16 @@ package struct Names: Sendable, Equatable {
     self.list = list.domains
   }
 
-  package func blocks(_ name: Domain) -> Bool {
+  /// What a rule says about the name. Missing when there is none for it.
+  package func rule(for name: Domain) -> Rule.Action? {
     for parent in name.parents {
-      if let action = rules[String(parent)] { return action == .block }
+      if let action = rules[String(parent)] { return action }
     }
+    return nil
+  }
+
+  package func blocks(_ name: Domain) -> Bool {
+    if let action = rule(for: name) { return action == .block }
     guard !list.isEmpty else { return false }
     return name.parents.contains { parent in Domain(parent).map(list.contains) ?? false }
   }

@@ -57,6 +57,22 @@ package struct DomainMessage: Sendable {
     return answer
   }
 
+  /// An answer with one address, for a question about addresses, and with none for any other.
+  package func answered(with address: Address) -> [UInt8] {
+    var answer = refused(.failed)
+    answer[3] = 0x80
+    guard kind == 1, address.family == .v4 else { return answer }
+    answer[7] = 1
+    answer += [0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4]
+    return answer + (0..<4).map { UInt8(truncatingIfNeeded: address.high >> (56 - 8 * $0)) }
+  }
+
+  package static func question(for name: String, identifier: UInt16) -> DomainMessage? {
+    let parts = name.split(separator: ".").flatMap { [UInt8($0.utf8.count)] + Array($0.utf8) }
+    let head = [UInt8(identifier >> 8), UInt8(truncatingIfNeeded: identifier)]
+    return DomainMessage(head + [1, 0, 0, 1, 0, 0, 0, 0, 0, 0] + parts + [0, 0, 1, 0, 1])
+  }
+
   package struct Answers: Sendable, Equatable {
     package var addresses: [Address] = []
     /// Other names that the name stands for. A tracker hides behind one of the site that uses it.

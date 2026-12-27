@@ -114,13 +114,13 @@ struct RuleTests {
     #expect(text.contains("! 203.0.113.7"))
     #expect(text.contains("proto udp from any to"))
     #expect(text.contains("port 6881:6889"))
-    #expect(try PacketFilter.text(Enforcement(rules: [])).isEmpty)
+    #expect(try PacketFilter.text(Enforcement(rules: [])).split(separator: "\n").count == 1)
   }
 
   @Test func too_many_networks_are_refused_before_loading() {
-    let text = (0..<200_001).map { "\(Address(v4: 0x0b00_0000 + UInt32($0)))" }
+    let text = (0..<90_001).map { "\(Address(v4: 0x0b00_0000 + UInt32($0)))" }
     let list = Blocklist(text.joined(separator: "\n"))
-    #expect(list.networks.count == 200_001)
+    #expect(list.networks.count == 90_001)
     #expect(throws: PacketFilter.TooMany.self) {
       try PacketFilter.text(Enforcement(rules: [], list: list))
     }
