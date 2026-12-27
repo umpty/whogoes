@@ -21,6 +21,10 @@ let package = Package(
       name: "whogoes",
       targets: ["WhogoesApp"]
     ),
+    .executable(
+      name: "whogoes-helper",
+      targets: ["WhogoesHelper"]
+    ),
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
