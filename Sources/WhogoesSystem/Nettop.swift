@@ -21,6 +21,19 @@ final class Nettop: Sendable {
 
   /// Starts a look, unless one goes on. `tell` gets nil when it could not be read.
   func look(tell: @escaping @Sendable (NettopReader.Sample?) -> Void) -> Bool {
+    let isFree = state.withLock { state in
+      guard state.running == nil else { return false }
+      state.running = 0
+      return true
+    }
+    guard isFree else { return false }
+    // A process tells its end to the thread that started it. On one that never listens it is never let go of, and
+    // without a pool of its own the thread leaves the pipe behind.
+    Thread.detachNewThread { [self] in tell(autoreleasepool { run() }) }
+    return true
+  }
+
+  private func run() -> NettopReader.Sample? {
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/nettop")
     process.arguments = ["-L", "1", "-n", "-x", "-c", "-J", "bytes_in,bytes_out,interface,state"]
@@ -28,29 +41,14 @@ final class Nettop: Sendable {
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
-    let isFree = state.withLock { state in
-      guard state.running == nil else { return false }
-      state.running = 0
-      return true
-    }
-    guard isFree else { return false }
+    let output = pipe.fileHandleForReading
+    defer { try? output.close() }
     do { try process.run() } catch {
       state.withLock { $0.running = nil }
-      tell(nil)
-      return true
+      return nil
     }
-    let number = process.processIdentifier
-    state.withLock { $0.running = number }
-    let output = pipe.fileHandleForReading
-    Thread.detachNewThread { [self] in
-      // Without a pool of its own the thread leaves the process and its pipe behind, open files included.
-      let sample = autoreleasepool {
-        defer { try? output.close() }
-        return read(output, of: process)
-      }
-      tell(sample)
-    }
-    return true
+    state.withLock { $0.running = process.processIdentifier }
+    return read(output, of: process)
   }
 
   private func read(_ output: FileHandle, of process: Process) -> NettopReader.Sample? {
