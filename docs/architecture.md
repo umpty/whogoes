@@ -67,12 +67,14 @@ macOS 15, 26 and 27, on Apple silicon and Intel. The live tests run on Apple sil
 
 | Budget | Target | Measured by |
 |---|---|---|
-| Processor with everything closed, with `nettop` | under 1 percent of a core | `live/monitor.sh` |
-| Processor with the panel or the window open | under 5 percent of a core. 0 to 1.3 measured | `live/monitor.sh` |
-| The same with a hundred new connections a second | under 10 percent of a core. 5.1 measured | `live/monitor.sh` |
-| Memory after 35 minutes with the window open and a hundred new connections a second | under 150 MB, and less than 15 MB more than at the start | `live/monitor.sh`, and `WHOGOES_SOAK=36 swift test --filter SoakTests` without a screen |
+| Processor with everything closed | under 1 percent of a core. 0 to 0.3 measured | `live/monitor.sh` |
+| Processor with the panel or the window open | under 5 percent of a core. 0.1 to 1.9 measured | `live/monitor.sh` |
+| The same with a hundred new connections a second | under 10 percent of a core. 2.6 to 9.6 measured | `live/monitor.sh` |
+| Memory after 35 minutes with the window open and a hundred new connections a second | under 150 MB, and less than 3 MB more in the second half | `live/monitor.sh`, and `WHOGOES_SOAK=36 swift test --filter SoakTests` without a screen |
 | Difference to a download of 20 MB | under 1 percent, which is what headers take | `live/monitor.sh` |
 | Disk image | under 6 MB | `make bundle` |
+
+The looks of `nettop` are not in these numbers. Each takes 0.04 seconds of a core, so 0.4 percent with everything closed and 0.8 percent otherwise.
 
 ## Design tokens
 
