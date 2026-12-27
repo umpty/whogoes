@@ -104,6 +104,7 @@ check "and what is below it" "$(fails curl --silent --output /dev/null --max-tim
 packets names > /dev/null
 check "its name left this Mac nowhere" "$(is "$(tcpdump -n -A -r "$out/names.pcap" 2> /dev/null | grep -ciE 'example.?org')" = 0)"
 check "everything else has a name" "$(holds network)"
+check "macOS was not sent to another resolver past ours" "$(is "$(tcpdump -n -r "$out/names.pcap" 2> /dev/null | grep -c 'resolver.arpa')" = 0)"
 "$app" allow www.example.org > /dev/null
 check "a narrower rule lets a part through" "$(holds curl --silent --output /dev/null --max-time 8 https://www.example.org)"
 scutil --dns | head -12

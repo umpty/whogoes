@@ -88,6 +88,22 @@ struct ResolverTests {
     #expect(server.asked.withLock { $0 } == 0)
   }
 
+  /// Passed on, the answer sends macOS to encrypted resolvers past this one, and names are not found any more.
+  @Test func the_question_for_an_encrypted_resolver_stays_here() throws {
+    let server = try Server { [$0.answered(with: Self.found)] }
+    let resolver = try resolver(server)
+    defer {
+      server.stop()
+      resolver.stop()
+    }
+    for name in ["_dns.resolver.arpa", "resolver.arpa"] {
+      let answer = try #require(try ask(name, at: resolver.port))
+      #expect(answer.answers.addresses.isEmpty)
+      #expect(answer.bytes[3] & 0x0f == 3)
+    }
+    #expect(server.asked.withLock { $0 } == 0)
+  }
+
   @Test func a_name_that_stands_for_a_blocked_one_is_blocked() throws {
     // `www.example.com` stands for `ads.example.net`, written out in full.
     let alias: @Sendable (DomainMessage) -> [[UInt8]] = { question in

@@ -12,6 +12,7 @@ package final class Resolver: Sendable {
   package static var freshCanary: String { "\(UInt32.random(in: 0 ... .max)).\(canary)" }
   package static let canaryAddress = Address(v4: 0xc000_0235)
 
+  private static let discovery = "resolver.arpa"
   private static let mostWaiting = 256
   private static let mostStreams = 16
   private static let patience = 5.0
@@ -110,6 +111,11 @@ package final class Resolver: Sendable {
   /// What is answered here: refused names and our own.
   private func own(_ question: DomainMessage) -> [UInt8]? {
     guard let name = question.name else { return nil }
+    // macOS asks here whether the resolver also speaks an encrypted DNS, and goes there from then on. What the network
+    // answers is about another machine, and RFC 9462 forbids to pass it on.
+    if name.description == Self.discovery || name.description.hasSuffix(".\(Self.discovery)") {
+      return question.refused(.missing)
+    }
     if name.description.hasSuffix(Self.canary) {
       return question.answered(with: Self.canaryAddress)
     }
