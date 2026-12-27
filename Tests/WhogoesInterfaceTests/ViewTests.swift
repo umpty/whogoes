@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import Testing
 import WhogoesCore
@@ -36,6 +37,40 @@ struct ViewTests {
     #expect(window.window.title == "Tidemark Browser")
     window.window.setContentSize(window.window.minSize)
     try Pictures.draw(window.window, "window-small", isDark: isDark)
+  }
+
+  private func table(in view: NSView) -> NSTableView? {
+    if let table = view as? NSTableView, table.numberOfColumns == 8 { return table }
+    return view.subviews.lazy.compactMap { self.table(in: $0) }.first
+  }
+
+  private func texts(_ table: NSTableView, _ column: Int) -> [String] {
+    (0..<table.numberOfRows).compactMap {
+      let cell = table.view(atColumn: column, row: $0, makeIfNecessary: true) as? NSTableCellView
+      // SAFETY: the cell holds its label.
+      return unsafe cell?.textField?.stringValue
+    }
+  }
+
+  @Test func the_table_sorts_copies_and_follows() async throws {
+    let monitor = try await Made.monitor()
+    var copied: [String] = []
+    var actions = Made.actions
+    actions.copy = { copied.append($0) }
+    let window = MonitorWindow(monitor: monitor, actions: actions, words: Made.words)
+    try Pictures.draw(window.window, "table", isDark: false)
+    let table = try #require(window.window.contentView.flatMap(table))
+    #expect(table.numberOfRows == Made.day.count)
+    table.sortDescriptors = [NSSortDescriptor(key: "received", ascending: false)]
+    #expect(texts(table, 4).prefix(2) == ["1.8 GB", "312 MB"])
+    table.selectRowIndexes([0, 1], byExtendingSelection: false)
+    #expect(table.tryToPerform(#selector(NSText.copy(_:)), with: nil))
+    #expect(copied == ["198.51.100.7\n203.0.113.140"])
+    monitor.search = "songbird"
+    await monitor.load(at: Made.noon)
+    try Pictures.draw(window.window, "table", isDark: false)
+    #expect(texts(table, 1) == ["Songbird Station"])
+    #expect(table.selectedRowIndexes == [0])
   }
 
   @Test(arguments: [false, true]) func settings(isDark: Bool) throws {

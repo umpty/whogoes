@@ -58,10 +58,21 @@ echo "curl got $size bytes of content, whogoes says $own"
 check "a download is counted to within 1 percent" "$(is "$own" -ge "$size" -a "$own" -le $((size / 100 * 101)))"
 check "curl is signed by Apple and has its path" "$(holds jq --slurp --exit-status 'any(.program == "curl" and .signer == "apple" and .path == "/usr/bin/curl")' "$out/connections.json")"
 # As root it is a program of somebody else. It has to last longer than the pause between two looks.
-sudo curl --silent --output /dev/null --write-out '%{size_download}\n' --limit-rate 1M --resolve "speed.cloudflare.com:443:$address" \
-  "https://speed.cloudflare.com/__down?bytes=16000000" | tee "$out/root.txt"
-sleep 20
-root=$(($(got) - own))
+own_address=$(ipconfig getifaddr en0)
+python3 -c '
+import socket, sys, time
+server = socket.create_server((sys.argv[1], 8099))
+guest, _ = server.accept()
+guest.recv(4096)
+guest.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 16000000\r\n\r\n")
+for _ in range(16):
+    guest.sendall(b"x" * 1000000)
+    time.sleep(1)
+time.sleep(12)' "$own_address" &
+sleep 1
+sudo curl --silent --output /dev/null --write-out '%{size_download}\n' "http://$own_address:8099/" | tee "$out/root.txt"
+sleep 14
+root=$("$app" connections --json | jq --slurp --arg address "$own_address" 'map(select(.program == "curl" and .address == $address) | .received) | add // 0')
 echo "curl of root got $(cat "$out/root.txt") bytes, whogoes says $root"
 check "a download of root is counted, without what came after the last look" "$(is "$root" -ge 9000000 -a "$root" -le 16500000)"
 check "it opened no connection itself" "$(is -z "$(lsof -nP -a -i -p "$process" || true)")"
@@ -121,10 +132,14 @@ check "with the window open it needs less than 5 percent" "$(holds below "$open_
 for ((minute = 2; minute < minutes; minute++)); do
   sleep 60
   now=$(memory)
-  if [ "$minute" -le $((minutes / 2)) ]; then middle=$now; fi
+  if [ "$minute" -le $((minutes / 2)) ]; then
+    middle=$now
+    sudo heap -s "$process" > "$out/heap-middle.txt" 2>&1 || true
+  fi
   echo "minute $minute: $now"
 done
 last=$(memory)
+sudo heap -s "$process" > "$out/heap-last.txt" 2>&1 || true
 echo "memory from $first to $last after $minutes minutes"
 # The first half is for caches. After it a steady growth is a leak, however small.
 check "memory stays below 150 MB, and grows less than 3 MB in the second half" "$(awk -v a="$middle" -v b="$last" 'BEGIN { split(a, x); split(b, y); print (y[2] == "MB" && y[1] < 150 && y[1] - x[1] < 3) ? "true" : "false" }')"
