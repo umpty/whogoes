@@ -60,9 +60,7 @@ package struct PanelView: View {
       VStack(spacing: 0) {
         ForEach(monitor.recent.prefix(Theme.Size.panelRows)) { row in
           PanelRow(row: row, actions: actions, words: words) {
-            monitor.span = .today
-            monitor.search = ""
-            monitor.selection = row.id
+            monitor.show(program: row.id)
             actions.openWindow()
           }
         }

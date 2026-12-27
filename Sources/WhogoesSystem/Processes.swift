@@ -24,12 +24,17 @@ package enum Processes {
     return filled == size ? information : nil
   }
 
-  package static func origin(of process: Int32) -> RawSocket.Origin {
+  package static func origin(of process: Int32, using parts: Undocumented = Undocumented())
+    -> RawSocket.Origin
+  {
     let path = path(of: process)
     return RawSocket.Origin(
-      path: path, starter: starter(of: process).flatMap { Self.path(of: $0) },
+      path: path,
+      starter: starter(of: process, asksWhoIsResponsible: parts.responsible).flatMap {
+        Self.path(of: $0)
+      },
       script: path.flatMap { Interpreter.isOne($0) ? script(of: process) : nil },
-      kernel: signer(of: process))
+      kernel: parts.signer ? signer(of: process) : .unknown)
   }
 
   private typealias Responsible = @convention(c) (Int32) -> Int32
@@ -47,8 +52,10 @@ package enum Processes {
 
   /// The process that macOS holds responsible for `process`: the application behind a service, the terminal behind a
   /// command. Without one, its parent.
-  private static func starter(of process: Int32) -> Int32? {
-    if let found = responsible?(process), found > 1, found != process { return found }
+  private static func starter(of process: Int32, asksWhoIsResponsible: Bool) -> Int32? {
+    if asksWhoIsResponsible, let found = responsible?(process), found > 1, found != process {
+      return found
+    }
     guard let parent = information(of: process)?.pbsi_ppid, parent > 1 else { return nil }
     return Int32(parent)
   }

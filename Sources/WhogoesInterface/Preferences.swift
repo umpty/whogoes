@@ -35,6 +35,11 @@ package final class Preferences {
   package var looksUpNames: Bool {
     didSet { defaults.set(looksUpNames, forKey: "lookUpNames") }
   }
+  package var tellsAboutNew: Bool {
+    didSet { defaults.set(tellsAboutNew, forKey: "tellAboutNew") }
+  }
+  /// Why there are no messages although the user wants them.
+  package var messageProblem: String?
   package var showsRates: Bool { didSet { defaults.set(showsRates, forKey: "showRates") } }
 
   package init(defaults: UserDefaults, login: any LoginItem) {
@@ -43,6 +48,7 @@ package final class Preferences {
     keeping = Keeping(rawValue: defaults.integer(forKey: "keepDays")) ?? .quarter
     showsRates = defaults.bool(forKey: "showRates")
     looksUpNames = defaults.bool(forKey: "lookUpNames")
+    tellsAboutNew = defaults.bool(forKey: "tellAboutNew")
     opensAtLogin = login.isEnabled
   }
 

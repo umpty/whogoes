@@ -34,11 +34,13 @@ package final class Resolver {
   private var signatures: [File: Look] = [:]
   private var names: [String: String] = [:]
 
-  package init() {}
+  private let parts: Undocumented
+
+  package init(using parts: Undocumented = Undocumented()) { self.parts = parts }
 
   package func find(_ socket: RawSocket, at date: Date = Date()) -> Found {
     let before = known[socket.process]
-    let origin = socket.origin ?? Processes.origin(of: socket.process)
+    let origin = socket.origin ?? Processes.origin(of: socket.process, using: parts)
     if let before, before.name == socket.name {
       // A process that ended keeps what was known of it.
       let isSame = before.origin == origin || origin.path == nil

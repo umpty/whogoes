@@ -76,6 +76,8 @@ package struct PeerTotal: Sendable, Hashable, Identifiable {
 /// What was new to the history.
 package struct News: Sendable, Equatable {
   package var programs: [Program] = []
+  /// Programs that took the place of one with a proven signer, by their identifier, with who that was.
+  package var changes: [Program.ID: Signer] = [:]
   package var peers: [Entry] = []
 
   package init() {}
@@ -217,7 +219,8 @@ package actor History {
 
   private func record(_ entry: Entry, into news: inout News) throws {
     let (program, peer) = (entry.program, entry.peer)
-    let (programRow, isNewProgram) = try row(of: program, at: entry.first)
+    let (programRow, isNewProgram, former) = try row(of: program, at: entry.first)
+    if let former { news.changes[program.id] = former }
     let owner = peer.address.flatMap { owners?.owner(of: $0) }
     let place: [Value] = [
       programRow, .text(peer.address?.description ?? ""), .integer(Int64(peer.port)),
@@ -259,22 +262,31 @@ package actor History {
     if isNewPeer { news.peers.append(entry) }
   }
 
-  private func row(of program: Program, at date: Date) throws -> (Value, isNew: Bool) {
+  /// When the history began, which is when it began to know what is usual.
+  package func began() throws -> Date? {
+    try database.run("SELECT min(first) FROM program").first?.first?.integer.map {
+      Date(timeIntervalSince1970: Double($0))
+    }
+  }
+
+  private func row(of program: Program, at date: Date) throws
+    -> (Value, isNew: Bool, former: Signer?)
+  {
     let known = try database.run(
       "SELECT id, key, signer FROM program WHERE key = ? OR path = ? ORDER BY id DESC",
       [.text(program.id), Value(program.path)]
     ).map { (id: $0[0], key: $0[1].text, signer: Signer($0[2].text ?? "")) }
     if let same = known.first(where: { $0.key == program.id }) {
       try update(same.id, program, before: same.signer)
-      return (same.id, false)
+      return (same.id, false, nil)
     }
     // A program that cannot be read at this moment is still the one that was read before.
     if program.signer == .unknown, let same = known.first(where: { $0.signer != .unknown }) {
-      return (same.id, false)
+      return (same.id, false, nil)
     }
     if let unread = known.first(where: { $0.signer == .unknown }) {
       try update(unread.id, program, before: .unknown)
-      return (unread.id, false)
+      return (unread.id, false, nil)
     }
     let former = known.first.flatMap { $0.signer.isFollowed(by: program.signer) ? nil : $0.signer }
     let row = try database.run(
@@ -286,7 +298,7 @@ package actor History {
         .text(program.id), .text(program.name), Value(program.path), .text(program.signer.text),
         Value(date), Value(former?.text),
       ])
-    return (row.first?.first ?? .null, true)
+    return (row.first?.first ?? .null, true, former)
   }
 
   private func update(_ row: Value, _ program: Program, before: Signer) throws {

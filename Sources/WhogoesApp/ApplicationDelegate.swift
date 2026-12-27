@@ -49,6 +49,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
       rootView: PanelView(monitor: monitor, actions: actions))
     showRate()
     followNames()
+    followNotices()
     running = Task { await monitor.run() }
   }
 
@@ -91,6 +92,33 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
       let data = try? Data(contentsOf: file)
     else { return nil }
     return try? Owners(packed: data)
+  }
+
+  private let messages = Messages()
+
+  /// macOS is only asked for the permission when the user wants messages.
+  private func followNotices() {
+    guard let monitor else { return }
+    messages.open = { [weak self] program in
+      self?.monitor?.show(program: program)
+      self?.openWindow()
+    }
+    withObservationTracking {
+      guard preferences.tellsAboutNew else {
+        monitor.notify = nil
+        preferences.messageProblem = nil
+        return
+      }
+      monitor.notify = { [messages] notice in
+        messages.send(title: notice.title, text: notice.text, program: notice.program)
+      }
+      Task {
+        let isAllowed = await messages.ask()
+        preferences.messageProblem = isAllowed ? nil : "Not allowed by macOS"
+      }
+    } onChange: { [weak self] in
+      Task { @MainActor in self?.followNotices() }
+    }
   }
 
   /// Names are only asked for as long as the user wants them, and are forgotten when he does not any more.

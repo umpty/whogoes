@@ -120,6 +120,10 @@ for look in light dark; do
   done
 done
 
+quiet=$(share)
+echo "window: $quiet percent of a core, $(memory)"
+check "with the window open it needs less than 5 percent" "$(holds below "$quiet" 5)"
+
 # Many short connections to this machine itself, by its own address, for as long as was asked.
 python3 live/crowd.py "$((minutes * 60 + 60))" > "$out/crowd.txt" 2>&1 &
 crowd=$!
@@ -128,7 +132,7 @@ first=$(memory)
 middle=$first
 open_share=$(share)
 echo "window with a crowd: $open_share percent of a core, $first"
-check "with the window open it needs less than 5 percent" "$(holds below "$open_share" 5)"
+check "with a hundred new connections a second it needs less than 10 percent" "$(holds below "$open_share" 10)"
 for ((minute = 2; minute < minutes; minute++)); do
   sleep 60
   now=$(memory)

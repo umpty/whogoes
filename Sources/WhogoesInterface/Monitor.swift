@@ -148,7 +148,8 @@ package final class Monitor {
     guard !places.isEmpty || isDue else { return }
     lastWrite = now
     do {
-      try await history.record(waiting)
+      let news = try await history.record(waiting)
+      await tell(news, about: waiting, at: now)
       waiting = []
       if lastRemoval.map({ now.timeIntervalSince($0) > 3600 }) ?? true {
         try await history.remove(before: now - Double(keeps().rawValue) * 86400)
@@ -186,6 +187,15 @@ package final class Monitor {
   }
 
   package func forgetNames() async { try? await history.removeHosts() }
+
+  /// Gets what is worth a message, when the user wants messages.
+  @ObservationIgnored package var notify: ((Notice) -> Void)?
+
+  private func tell(_ news: News, about entries: [Entry], at now: Date) async {
+    guard let notify, !news.programs.isEmpty else { return }
+    let began = (try? await history.began()) ?? nil
+    if let notice = Notice(news, entries: entries, began: began, now: now) { notify(notice) }
+  }
 
   private func reload() {
     loading?.cancel()
@@ -254,6 +264,13 @@ package final class Monitor {
     } catch {
       problem = "History not deleted"
     }
+  }
+
+  /// Chooses a program and everything that would hide it is taken back.
+  package func show(program: Program.ID?) {
+    span = .today
+    search = ""
+    selection = program
   }
 
   package var title: String { chosen?.program.name ?? "All Programs" }

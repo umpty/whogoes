@@ -13,7 +13,7 @@ package actor Watcher: Watching {
   /// So long a look still counts as what is there now.
   private static let patience: TimeInterval = 35
 
-  private let resolver = Resolver()
+  private let resolver: Resolver
   private var ledger = Ledger()
   private var statistics: Statistics?
   private let nettop = Nettop()
@@ -29,13 +29,18 @@ package actor Watcher: Watching {
   private var task: Task<Void, Never>?
   private var feed: AsyncStream<Event>.Continuation?
 
-  package init() {}
+  private let parts: Undocumented
+
+  package init(using parts: Undocumented = Undocumented()) {
+    self.parts = parts
+    resolver = Resolver(using: parts)
+  }
 
   package func start() {
     guard task == nil else { return }
     let (events, feed) = AsyncStream.makeStream(of: Event.self)
     self.feed = feed
-    statistics = Statistics { feed.yield(.statistics($0)) }
+    statistics = !parts.statistics ? nil : Statistics(using: parts) { feed.yield(.statistics($0)) }
     ask(at: Date())
     began = Date()
     look(at: Date())
