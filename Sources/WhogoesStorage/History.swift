@@ -154,6 +154,7 @@ package actor History {
           sent INTEGER NOT NULL, partial INTEGER NOT NULL, PRIMARY KEY (peer, time)) STRICT, WITHOUT ROWID
         """)
       try database.run("CREATE INDEX usage_time ON usage (time)")
+      try database.run("CREATE INDEX peer_address ON peer (address)")
       try database.run("PRAGMA user_version = \(version)")
     }
   }
@@ -173,6 +174,7 @@ package actor History {
     try database.transaction {
       try database.run("ALTER TABLE peer ADD COLUMN owner TEXT")
       try database.run("ALTER TABLE peer ADD COLUMN country TEXT")
+      try database.run("CREATE INDEX peer_address ON peer (address)")
       for row in try database.run("SELECT DISTINCT address FROM peer") {
         guard let owner = row[0].text.flatMap({ Address($0) }).flatMap({ owners?.owner(of: $0) })
         else { continue }

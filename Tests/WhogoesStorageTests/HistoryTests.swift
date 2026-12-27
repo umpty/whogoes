@@ -104,6 +104,26 @@ struct HistoryTests {
     #expect(try await history.peers().compactMap(\.host).isEmpty)
   }
 
+  /// A step that looks at every row once made each new connection slower than the one before.
+  @Test func recording_does_not_get_slower_with_a_long_history() async throws {
+    let history = try History(file: file)
+    let clock = ContinuousClock()
+    func record(_ block: UInt32) async throws -> Duration {
+      let entries = (0..<2000).map { number in
+        Entry(
+          program: program("Letters"),
+          peer: Peer(
+            address: Address(v4: 0x0b00_0000 + block * 2000 + number), port: 443, transport: .tcp),
+          connections: 1, amount: Amount(received: 1, sent: 1), first: noon, last: noon)
+      }
+      return try await clock.measure { try await history.record(entries) }
+    }
+    let first = try await [record(0), record(1), record(2)].min() ?? .zero
+    for block in 3..<20 { _ = try await record(UInt32(block)) }
+    let last = try await [record(20), record(21), record(22)].min() ?? .zero
+    #expect(last < first * 4)
+  }
+
   @Test func finds_programs_addresses_and_ports() async throws {
     let history = try History(file: file)
     try await history.record([

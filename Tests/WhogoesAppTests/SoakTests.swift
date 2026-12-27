@@ -66,7 +66,11 @@ struct SoakTests {
     let minutes = try #require(Self.minutes)
     let folder = FileManager.default.temporaryDirectory.appending(path: "whogoes-\(UUID())")
     defer { try? FileManager.default.removeItem(at: folder) }
-    let history = try History(file: folder.appending(path: "history.sqlite"))
+    let table = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../data/owners.xz")
+    let history = try History(
+      file: folder.appending(path: "history.sqlite"),
+      owners: Owners(packed: Data(contentsOf: table)))
     let monitor = Monitor(watching: Crowd(), history: history)
     let actions = Actions(icon: { _ in NSImage(size: NSSize(width: 20, height: 20)) })
     let window = MonitorWindow(monitor: monitor, actions: actions)
@@ -99,6 +103,7 @@ struct SoakTests {
     print("soak: \(Int(first.memory)) MB to \(Int(last.memory)) MB, \(share) percent of a core")
     #expect(last.memory - first.memory < 15)
     #expect(last.memory < 250)
+    #expect(share < 25)
   }
 
   /// Answers of macOS once piled up behind a slow reader, and what they were made of was never freed. That took 13 MB
