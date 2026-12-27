@@ -218,6 +218,7 @@ package final class Monitor {
   }
 
   package func load(at now: Date) async {
+    let wish = wish
     let start = span.start(at: now, in: calendar)
     do {
       if places.contains(.panel) {
@@ -225,7 +226,6 @@ package final class Monitor {
         arrange()
       }
       guard places.contains(.window) else { return }
-      let wish = wish
       var programs = try await history.programs(since: start, search: search)
       let peers = try await history.peers(
         of: selection, since: start, search: search, limit: Self.mostPeers)

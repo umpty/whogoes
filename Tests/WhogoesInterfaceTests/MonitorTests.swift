@@ -108,7 +108,9 @@ struct MonitorTests {
     #expect(try await history.programs().map(\.total.amount.received) == [100])
   }
 
-  @Test func a_resolver_that_does_not_answer_holds_nothing_up() async throws {
+  @Test(.timeLimit(.minutes(1))) func a_resolver_that_does_not_answer_holds_nothing_up()
+    async throws
+  {
     let program = Made.program("Letterbox")
     let monitor = Monitor(
       watching: Script([
@@ -129,15 +131,16 @@ struct MonitorTests {
 
   @Test func the_answer_to_an_older_wish_is_not_shown() async throws {
     let monitor = try await Made.monitor()
+    monitor.hide(.panel)
+    monitor.search = "letterbox"
+    await monitor.load(at: Made.noon)
     for _ in 0..<20 {
+      monitor.search = ""
       async let old: Void = monitor.load(at: Made.noon)
       await Task.yield()
-      monitor.selection = Made.program("Letterbox").id
+      monitor.search = "letterbox"
       await old
-      await monitor.load(at: Made.noon)
-      #expect(Set(monitor.peers.map(\.program)) == ["Letterbox"])
-      monitor.selection = nil
-      await monitor.load(at: Made.noon)
+      #expect(monitor.programs.map(\.program.name) == ["Letterbox"])
     }
   }
 
