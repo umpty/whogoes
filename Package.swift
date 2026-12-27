@@ -17,14 +17,10 @@ let package = Package(
   name: "whogoes",
   platforms: [.macOS(.v15)],
   products: [
-    .library(
-      name: "Whogoes",
-      targets: ["Whogoes"]
-    ),
     .executable(
       name: "whogoes",
-      targets: ["WhogoesCLI"]
-    ),
+      targets: ["WhogoesApp"]
+    )
   ],
   dependencies: [
     .package(url: "https://github.com/apple/swift-argument-parser", from: "1.8.2"),
@@ -32,26 +28,56 @@ let package = Package(
   ],
   targets: [
     .target(
-      name: "Whogoes",
+      name: "WhogoesCore",
+      swiftSettings: settings
+    ),
+    .target(
+      name: "WhogoesStorage",
+      dependencies: ["WhogoesCore"],
+      swiftSettings: settings
+    ),
+    .target(
+      name: "WhogoesSystem",
+      dependencies: ["WhogoesCore"],
+      swiftSettings: settings
+    ),
+    .target(
+      name: "WhogoesInterface",
+      dependencies: ["WhogoesCore", "WhogoesStorage"],
       swiftSettings: settings
     ),
     .executableTarget(
-      name: "WhogoesCLI",
+      name: "WhogoesApp",
       dependencies: [
-        "Whogoes",
+        "WhogoesCore", "WhogoesInterface", "WhogoesStorage", "WhogoesSystem",
         .product(name: "ArgumentParser", package: "swift-argument-parser"),
         .product(name: "SystemPackage", package: "swift-system"),
       ],
       swiftSettings: settings
     ),
     .testTarget(
-      name: "WhogoesTests",
-      dependencies: ["Whogoes"],
+      name: "WhogoesCoreTests",
+      dependencies: ["WhogoesCore"],
       swiftSettings: settings
     ),
     .testTarget(
-      name: "WhogoesCLITests",
-      dependencies: ["WhogoesCLI"],
+      name: "WhogoesStorageTests",
+      dependencies: ["WhogoesCore", "WhogoesStorage"],
+      swiftSettings: settings
+    ),
+    .testTarget(
+      name: "WhogoesSystemTests",
+      dependencies: ["WhogoesCore", "WhogoesSystem"],
+      swiftSettings: settings
+    ),
+    .testTarget(
+      name: "WhogoesInterfaceTests",
+      dependencies: ["WhogoesCore", "WhogoesInterface", "WhogoesStorage"],
+      swiftSettings: settings
+    ),
+    .testTarget(
+      name: "WhogoesAppTests",
+      dependencies: ["WhogoesApp", "WhogoesCore", "WhogoesStorage"],
       swiftSettings: settings
     ),
   ],

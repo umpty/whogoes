@@ -2,22 +2,32 @@
 
 Each milestone is a program someone can use. Milestones are finished in order.
 
-## 0.1
+## Monitor
+
+Status: done
+
+Adds: programs with their connections, amounts, history, search, the list in the menu bar, and the command line for them.
+
+Leaves out: names of hosts, messages, everything that blocks.
+
+Done when: the amounts are those of a real download on macOS 15, 26 and 27.
+
+## Blocking
+
+Status: next
+
+Adds: a helper that an administrator installs, rules for addresses, networks, ports and domains for the whole Mac, one switch and one command that turn everything off, names of hosts.
+
+Leaves out: rules for a single program, apart from starting one without network.
+
+Done when: a crash, a removal, an update and a broken list each leave a Mac with internet, and a capture shows no packet to what is blocked.
+
+## Every day
 
 Status: not started
 
-Adds:
+Adds: a message at the first contact, blocklists that update, groups of rules, profiles that change with the network.
 
-Leaves out:
+Leaves out: a question before the first connection.
 
-Done when:
-
-## 0.2
-
-Status: not started
-
-Adds:
-
-Leaves out:
-
-Done when:
+Done when: it is quiet on a normal day, and nothing new goes unseen.

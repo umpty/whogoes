@@ -1,0 +1,297 @@
+package import Foundation
+package import WhogoesCore
+
+/// What was measured. A part that macOS did not tell makes it a lower limit.
+package struct Total: Sendable, Hashable {
+  package let amount: Amount
+  package let isPartial: Bool
+
+  package init(amount: Amount, isPartial: Bool) {
+    self.amount = amount
+    self.isPartial = isPartial
+  }
+
+  /// Nothing is known when nothing was read.
+  package var isUnknown: Bool { isPartial && amount.total == 0 }
+}
+
+package struct ProgramTotal: Sendable, Hashable, Identifiable {
+  package let program: Program
+  package let total: Total
+  package let peers: Int
+  package let first: Date
+  package let last: Date
+  package var id: String { program.id }
+
+  package init(program: Program, total: Total, peers: Int, first: Date, last: Date) {
+    self.program = program
+    self.total = total
+    self.peers = peers
+    self.first = first
+    self.last = last
+  }
+}
+
+package struct PeerTotal: Sendable, Hashable, Identifiable {
+  package let id: Int64
+  package let program: String
+  package let peer: Peer
+  package let host: String?
+  package let via: String?
+  package let isIncoming: Bool
+  package let connections: Int
+  package let total: Total
+  package let first: Date
+  package let last: Date
+
+  package init(
+    id: Int64, program: String, peer: Peer, host: String?, via: String?, isIncoming: Bool,
+    connections: Int, total: Total, first: Date, last: Date
+  ) {
+    self.id = id
+    self.program = program
+    self.peer = peer
+    self.host = host
+    self.via = via
+    self.isIncoming = isIncoming
+    self.connections = connections
+    self.total = total
+    self.first = first
+    self.last = last
+  }
+}
+
+/// What was new to the history.
+package struct News: Sendable, Equatable {
+  package var programs: [Program] = []
+  package var peers: [Entry] = []
+
+  package init() {}
+}
+
+/// Which program talked to whom, on the disk of the user and nowhere else.
+package actor History {
+  private static let version: Int64 = 1
+  /// Amounts are kept per quarter of an hour, so that a day begins right in every time zone.
+  private static let step: Int64 = 900
+
+  private let database: Database
+
+  package static var file: URL {
+    .applicationSupportDirectory.appending(path: "Whogoes/history.sqlite")
+  }
+
+  package init(file: URL, isReadOnly: Bool = false) throws {
+    if !isReadOnly {
+      let folder = file.deletingLastPathComponent()
+      let owner = [FileAttributeKey.posixPermissions: 0o700]
+      try FileManager.default.createDirectory(
+        at: folder, withIntermediateDirectories: true, attributes: owner)
+      try FileManager.default.setAttributes(owner, ofItemAtPath: folder.path)
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      var excluded = folder
+      try excluded.setResourceValues(values)
+      // SQLite gives the files beside it the rights that this one has when it opens it.
+      let rights = [FileAttributeKey.posixPermissions: 0o600]
+      if FileManager.default.fileExists(atPath: file.path) {
+        try FileManager.default.setAttributes(rights, ofItemAtPath: file.path)
+      } else if !FileManager.default.createFile(
+        atPath: file.path, contents: nil, attributes: rights)
+      {
+        throw StorageError(description: "Cannot write to \(file.path)", isDamaged: false)
+      }
+    }
+    let database = try Database(path: file.path, isReadOnly: isReadOnly)
+    let found = try database.run("PRAGMA user_version").first?.first?.integer ?? 0
+    guard found <= Self.version else {
+      throw StorageError(description: "The history is from a newer whogoes", isDamaged: false)
+    }
+    if !isReadOnly {
+      try database.run("PRAGMA journal_mode = WAL")
+      try database.run("PRAGMA secure_delete = ON")
+      try database.run("PRAGMA foreign_keys = ON")
+      if found == 0 { try Self.create(in: database) }
+    }
+    self.database = database
+  }
+
+  private static func create(in database: Database) throws {
+    try database.transaction {
+      try database.run(
+        """
+        CREATE TABLE program (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+          path TEXT, signer TEXT NOT NULL, first INTEGER NOT NULL) STRICT
+        """)
+      try database.run(
+        """
+        CREATE TABLE peer (id INTEGER PRIMARY KEY,
+          program INTEGER NOT NULL REFERENCES program ON DELETE CASCADE,
+          address TEXT NOT NULL, port INTEGER NOT NULL, transport TEXT NOT NULL, reach TEXT NOT NULL,
+          host TEXT, via TEXT, incoming INTEGER NOT NULL, first INTEGER NOT NULL,
+          last INTEGER NOT NULL, UNIQUE (program, address, port, transport)) STRICT
+        """)
+      try database.run(
+        """
+        CREATE TABLE usage (peer INTEGER NOT NULL REFERENCES peer ON DELETE CASCADE,
+          time INTEGER NOT NULL, connections INTEGER NOT NULL, received INTEGER NOT NULL,
+          sent INTEGER NOT NULL, partial INTEGER NOT NULL, PRIMARY KEY (peer, time)) STRICT, WITHOUT ROWID
+        """)
+      try database.run("CREATE INDEX usage_time ON usage (time)")
+      try database.run("PRAGMA user_version = \(version)")
+    }
+  }
+
+  @discardableResult
+  package func record(_ entries: [Entry]) throws -> News {
+    guard !entries.isEmpty else { return News() }
+    return try database.transaction {
+      var news = News()
+      for entry in entries { try record(entry, into: &news) }
+      return news
+    }
+  }
+
+  private func record(_ entry: Entry, into news: inout News) throws {
+    let (program, peer) = (entry.program, entry.peer)
+    let isNewProgram = try database.run(
+      "SELECT 1 FROM program WHERE key = ?", [.text(program.id)]
+    ).isEmpty
+    let row = try database.run(
+      """
+      INSERT INTO program (key, name, path, signer, first) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (key) DO UPDATE SET name = excluded.name, path = coalesce(excluded.path, path),
+        signer = excluded.signer
+      RETURNING id
+      """,
+      [
+        .text(program.id), .text(program.name), Value(program.path), .text(program.signer.text),
+        Value(entry.first),
+      ])
+    let programRow = row.first?.first ?? .null
+    let place: [Value] = [
+      programRow, .text(peer.address?.description ?? ""), .integer(Int64(peer.port)),
+      .text(peer.transport.rawValue),
+    ]
+    let isNewPeer = try database.run(
+      "SELECT 1 FROM peer WHERE program = ? AND address = ? AND port = ? AND transport = ?", place
+    ).isEmpty
+    let peerRow = try database.run(
+      """
+      INSERT INTO peer (program, address, port, transport, reach, via, incoming, first, last)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (program, address, port, transport) DO UPDATE SET last = max(last, excluded.last),
+        via = coalesce(excluded.via, via), incoming = excluded.incoming
+      RETURNING id
+      """,
+      place + [
+        .text(peer.address.map { Reach($0).rawValue } ?? ""), Value(entry.via),
+        .integer(entry.isIncoming ? 1 : 0), Value(entry.first), Value(entry.last),
+      ])
+    let time = Int64(entry.last.timeIntervalSince1970) / Self.step * Self.step
+    try database.run(
+      """
+      INSERT INTO usage (peer, time, connections, received, sent, partial) VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (peer, time) DO UPDATE SET connections = connections + excluded.connections,
+        received = min(received, 4611686018427387903) + min(excluded.received, 4611686018427387903),
+        sent = min(sent, 4611686018427387903) + min(excluded.sent, 4611686018427387903),
+        partial = max(partial, excluded.partial)
+      """,
+      [
+        peerRow.first?.first ?? .null, .integer(time), .integer(Int64(entry.connections)),
+        Value(entry.amount.received), Value(entry.amount.sent), .integer(entry.isPartial ? 1 : 0),
+      ])
+    if isNewProgram { news.programs.append(program) }
+    if isNewPeer { news.peers.append(entry) }
+  }
+
+  /// Every program that was seen since `start`, the busiest first. `search` looks in names, paths and peers.
+  package func programs(since start: Date? = nil, search: String = "") throws -> [ProgramTotal] {
+    let (condition, values) = Self.condition(search)
+    return try database.run(
+      """
+      SELECT program.key, program.name, program.path, program.signer,
+        CAST(min(total(usage.received), 9e18) AS INTEGER), CAST(min(total(usage.sent), 9e18) AS INTEGER),
+        max(usage.partial), count(DISTINCT peer.id), program.first, max(peer.last)
+      FROM program JOIN peer ON peer.program = program.id JOIN usage ON usage.peer = peer.id
+      WHERE usage.time >= ? AND \(condition)
+      GROUP BY program.id ORDER BY max(peer.last) DESC, program.name
+      """, [Self.time(start)] + values
+    ).map { row in
+      ProgramTotal(
+        program: Program(
+          id: row[0].text ?? "", name: row[1].text ?? "", path: row[2].text,
+          signer: Signer(row[3].text ?? "")),
+        total: Self.total(row[4...6]), peers: Int(row[7].integer ?? 0), first: Self.date(row[8]),
+        last: Self.date(row[9]))
+    }.sorted { $0.total.amount.total > $1.total.amount.total }
+  }
+
+  /// Everybody that `program` talked to since `start`, or all programs when it is missing.
+  package func peers(of program: String? = nil, since start: Date? = nil, search: String = "")
+    throws -> [PeerTotal]
+  {
+    let (condition, values) = Self.condition(search)
+    return try database.run(
+      """
+      SELECT peer.id, program.key, peer.address, peer.port, peer.transport, peer.host, peer.via,
+        peer.incoming, CAST(total(usage.connections) AS INTEGER),
+        CAST(min(total(usage.received), 9e18) AS INTEGER), CAST(min(total(usage.sent), 9e18) AS INTEGER),
+        max(usage.partial), peer.first, peer.last
+      FROM program JOIN peer ON peer.program = program.id JOIN usage ON usage.peer = peer.id
+      WHERE usage.time >= ? AND (? IS NULL OR program.key = ?) AND \(condition)
+      GROUP BY peer.id ORDER BY peer.last DESC, peer.id
+      """, [Self.time(start), Value(program), Value(program)] + values
+    ).map { row in
+      PeerTotal(
+        id: row[0].integer ?? 0, program: row[1].text ?? "",
+        peer: Peer(
+          address: Address(row[2].text ?? ""), port: UInt16(clamping: row[3].integer ?? 0),
+          transport: Transport(rawValue: row[4].text ?? "") ?? .tcp),
+        host: row[5].text, via: row[6].text, isIncoming: row[7].integer == 1,
+        connections: Int(row[8].integer ?? 0), total: Self.total(row[9...11]),
+        first: Self.date(row[12]), last: Self.date(row[13]))
+    }
+  }
+
+  /// Removes what is older than `date`, and programs and peers that nothing is left of.
+  package func remove(before date: Date) throws {
+    try database.transaction {
+      try database.run("DELETE FROM usage WHERE time < ?", [Value(date)])
+      try database.run("DELETE FROM peer WHERE id NOT IN (SELECT peer FROM usage)")
+      try database.run("DELETE FROM program WHERE id NOT IN (SELECT program FROM peer)")
+    }
+  }
+
+  package func removeAll() throws {
+    try database.transaction { try database.run("DELETE FROM program") }
+    try database.run("PRAGMA wal_checkpoint(TRUNCATE)")
+    try database.run("VACUUM")
+  }
+
+  /// Every word of the search has to be found somewhere.
+  private static func condition(_ search: String) -> (String, [Value]) {
+    let words = search.split(whereSeparator: \.isWhitespace)
+    guard !words.isEmpty else { return ("1", []) }
+    let part = """
+      (instr(lower(program.name), lower(?)) OR instr(lower(coalesce(program.path, '')), lower(?))
+        OR instr(lower(coalesce(peer.host, '')), lower(?)) OR instr(peer.address, lower(?))
+        OR CAST(peer.port AS TEXT) = ? OR peer.transport = lower(?))
+      """
+    return (
+      words.map { _ in part }.joined(separator: " AND "),
+      words.flatMap { Array(repeating: Value.text(String($0)), count: 6) }
+    )
+  }
+
+  private static func time(_ date: Date?) -> Value {
+    .integer(date.map { Int64($0.timeIntervalSince1970) / step * step } ?? 0)
+  }
+  private static func date(_ value: Value) -> Date {
+    Date(timeIntervalSince1970: Double(value.integer ?? 0))
+  }
+  private static func total(_ row: ArraySlice<Value>) -> Total {
+    let values = row.map { UInt64(clamping: $0.integer ?? 0) }
+    return Total(amount: Amount(received: values[0], sent: values[1]), isPartial: values[2] > 0)
+  }
+}
