@@ -4,7 +4,8 @@ import WhogoesCore
 
 struct LedgerTests {
   private let program = Program(
-    name: "Letters", path: "/Applications/Letters.app", signer: .developer(team: "ABCDE12345", name: "Example Works"),
+    name: "Letters", path: "/Applications/Letters.app",
+    signer: .developer(team: "ABCDE12345", name: "Example Works"),
     identifier: "example.letters")
   private let date = Date(timeIntervalSince1970: 1_000_000)
 

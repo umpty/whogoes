@@ -70,7 +70,8 @@ struct SystemTests {
     let resolver = Resolver()
     let now = Date()
     #expect(resolver.find(socket("curl", path: file.path), at: now).program.signer != .apple)
-    let date = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    let date = try file.resourceValues(forKeys: [.contentModificationDateKey])
+      .contentModificationDate
     let handle = try FileHandle(forWritingTo: file)
     try handle.write(contentsOf: whole)
     try handle.close()

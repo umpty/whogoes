@@ -71,7 +71,8 @@ package final class Resolver {
     if let script = origin.script {
       let interpreter = own.name
       own = Program(
-        name: Self.name(of: script), path: script, signer: Self.isHomebrew(script) ? .homebrew : .nobody,
+        name: Self.name(of: script), path: script,
+        signer: Self.isHomebrew(script) ? .homebrew : .nobody,
         identifier: nil)
       return Found(program: own, via: interpreter)
     }
@@ -115,7 +116,8 @@ package final class Resolver {
     case .unknown, .broken:
       guard kernel != .unknown else { return found }
       if case .developer(let team, _) = kernel {
-        return .init(signer: .developer(team: team, name: names[team]), identifier: found.identifier)
+        return .init(
+          signer: .developer(team: team, name: names[team]), identifier: found.identifier)
       }
       return .init(signer: kernel, identifier: found.identifier)
     case .nobody where Self.isHomebrew(path):
@@ -157,7 +159,8 @@ package final class Resolver {
   private func finding(of path: String, _ date: Date) -> Signatures.Finding {
     let facts = try? FileManager.default.attributesOfItem(atPath: path)
     // The folder of an application stays the same when something inside of it is replaced.
-    let inner = try? FileManager.default.attributesOfItem(atPath: "\(path)/Contents/_CodeSignature/CodeResources")
+    let inner = try? FileManager.default.attributesOfItem(
+      atPath: "\(path)/Contents/_CodeSignature/CodeResources")
     let file = File(
       path: path, number: (facts?[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0,
       changed: (inner ?? facts)?[.modificationDate] as? Date)

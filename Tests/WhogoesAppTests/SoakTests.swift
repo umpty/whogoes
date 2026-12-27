@@ -36,7 +36,8 @@ private actor Crowd: Watching {
 /// Runs for the minutes in `WHOGOES_SOAK` and measures this process. Takes too long for every change.
 @MainActor
 struct SoakTests {
-  nonisolated private static let minutes = ProcessInfo.processInfo.environment["WHOGOES_SOAK"].flatMap(Double.init)
+  nonisolated private static let minutes = ProcessInfo.processInfo.environment["WHOGOES_SOAK"]
+    .flatMap(Double.init)
 
   private struct Use {
     let memory: Double
@@ -54,7 +55,8 @@ struct SoakTests {
     var base = mach_timebase_info()
     // SAFETY: the structure is filled in place.
     unsafe mach_timebase_info(&base)
-    let time = Double(info.ri_user_time + info.ri_system_time) * Double(base.numer) / Double(base.denom)
+    let time =
+      Double(info.ri_user_time + info.ri_system_time) * Double(base.numer) / Double(base.denom)
     return Use(memory: Double(info.ri_phys_footprint) / 1e6, processor: time / 1e9)
   }
 

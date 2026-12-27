@@ -49,7 +49,9 @@ enum Made {
   static let words = Words(
     locale: Locale(identifier: "en_US_POSIX"), calendar: calendar, now: { noon })
 
-  static func program(_ name: String, _ signer: Signer = .developer(team: "ABCDE12345", name: "Example Works")) -> Program {
+  static func program(
+    _ name: String, _ signer: Signer = .developer(team: "ABCDE12345", name: "Example Works")
+  ) -> Program {
     Program(
       name: name, path: "/Applications/\(name).app", signer: signer, identifier: "example.\(name)")
   }

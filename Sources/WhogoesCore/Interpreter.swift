@@ -16,9 +16,10 @@ package enum Interpreter {
     let file = (path.split(separator: "/").last ?? "").lowercased()
     // `python3.14` and `ruby-3.4` too.
     let name = file.prefix { $0.isLetter }
-    return names.contains(String(name)) && file.dropFirst(name.count).allSatisfy {
-      $0.isNumber || $0 == "." || $0 == "-"
-    }
+    return names.contains(String(name))
+      && file.dropFirst(name.count).allSatisfy {
+        $0.isNumber || $0 == "." || $0 == "-"
+      }
   }
 
   /// The file in `arguments`, of which the first one is the interpreter. The rest of them is not kept: there can be a

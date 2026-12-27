@@ -186,7 +186,9 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
   func windowWillClose(_ notification: Notification) {
     guard let closed = notification.object as? NSWindow else { return }
     if closed === window?.window { monitor?.hide(.window) }
-    let others = [window?.window, settings].compactMap { $0 }.filter { $0 !== closed && $0.isVisible }
+    let others = [window?.window, settings].compactMap { $0 }.filter {
+      $0 !== closed && $0.isVisible
+    }
     if others.isEmpty { NSApp.setActivationPolicy(.accessory) }
   }
 

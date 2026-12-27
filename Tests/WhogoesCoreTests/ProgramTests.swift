@@ -13,7 +13,8 @@ struct ProgramTests {
   }
 
   @Test(arguments: [
-    ["python3"], ["python3", "-c", "print()", "x"], ["python3", "-m", "http.server"], ["bash", "-"],
+    ["python3"], ["python3", "-c", "print()", "x"], ["python3", "-m", "http.server"],
+    ["bash", "-"],
     ["node", "-e", "1"], [], ["python3", "-W"],
   ])
   func without_a_file_there_is_no_script(_ arguments: [String]) {
@@ -44,7 +45,8 @@ struct ProgramTests {
       Program(name: "tool", path: path, signer: .homebrew, identifier: "tool-1234").id
     }
     #expect(
-      id("/opt/homebrew/Cellar/tool/1.2/bin/tool") == id("/opt/homebrew/Cellar/tool/1.3_1/bin/tool"))
+      id("/opt/homebrew/Cellar/tool/1.2/bin/tool") == id("/opt/homebrew/Cellar/tool/1.3_1/bin/tool")
+    )
     #expect(
       id("/opt/homebrew/Cellar/tool/1.2/bin/tool") != id("/opt/homebrew/Cellar/other/1.2/bin/tool"))
   }

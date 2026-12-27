@@ -75,7 +75,6 @@ package final class Monitor {
     isPointed = false
   }
 
-
   @ObservationIgnored private let watching: any Watching
   @ObservationIgnored private let history: History
   @ObservationIgnored private let calendar: Calendar

@@ -83,7 +83,9 @@ struct NettopReaderTests {
     for line in [header, "a.1,,,1,1,", socket] { reader.read(line) }
     let one = reader.finish()
     let first = try #require(one)
-    for line in [header, "a.1,,,1,1,", socket, socket.replacing("100.7:2", with: "100.8:2"), socket] {
+    for line in [
+      header, "a.1,,,1,1,", socket, socket.replacing("100.7:2", with: "100.8:2"), socket,
+    ] {
       reader.read(line)
     }
     let two = reader.finish()
