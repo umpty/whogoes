@@ -172,5 +172,35 @@ sleep 6
 osascript -e 'tell application "whogoes" to quit'
 sleep 5
 check "it quits when it is asked" "$(is -z "$(pgrep -x whogoes || true)")"
+# A message about a program that was never seen. The history gets a day older for it.
+defaults write io.github.umpty.whogoes tellAboutNew -bool true
+sqlite3 "$HOME/Library/Application Support/Whogoes/history.sqlite" "UPDATE program SET first = first - 200000"
+open /Applications/whogoes.app
+sleep 8
+screencapture -x "$out/question.png"
+osascript -e 'tell application "System Events" to tell process "NotificationCenter"
+  repeat with one in (entire contents of window 1)
+    try
+      if role of one is "AXGroup" and subrole of one is "AXNotificationCenterAlert" then
+        repeat with choice in actions of one
+          if description of choice is "Allow" then perform choice
+        end repeat
+      end if
+      if role of one is "AXButton" and (name of one is "Allow" or description of one is "Allow") then click one
+    end try
+  end repeat
+end tell' > "$out/question.txt" 2>&1 || true
+sleep 3
+cp /usr/bin/curl "$out/newcomer"
+codesign --force --sign - "$out/newcomer" 2> /dev/null
+"$out/newcomer" --silent --output /dev/null --max-time 10 https://example.com || true
+sleep 14
+screencapture -x "$out/message.png"
+sleep 1
+delivered=$(sudo log show --last 2m --style compact --predicate 'process == "usernoted" OR process == "NotificationCenter"' 2> /dev/null | grep -c 'io.github.umpty.whogoes' || true)
+echo "lines about our message in the log of macOS: $delivered"
+check "it still runs after asking and telling" "$(is -n "$(pgrep -x whogoes || true)")"
+osascript -e 'tell application "whogoes" to quit' || true
+sleep 4
 check "it left nothing outside of the home" "$(is -z "$(sudo find /Library /etc /usr/local -iname '*whogoes*' 2> /dev/null || true)")"
 exit "$((failures > 0))"
