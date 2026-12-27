@@ -42,9 +42,7 @@ app=/Applications/whogoes.app/Contents/MacOS/whogoes
 open /Applications/whogoes.app
 sleep 14
 process=$(pgrep -x whogoes)
-helper=$(pgrep -x nettop || true)
-check "nettop tells about programs of the system" "$(is -n "$helper")"
-[ -n "$helper" ] || nettop -L 1 -n -x -c -J bytes_in,bytes_out < /dev/null 2>&1 | head -3 || true
+check "programs of the system are listed" "$(holds jq --slurp --exit-status 'any(.path == "/usr/sbin/mDNSResponder")' <("$app" programs --json))"
 
 size=20000000
 curl --silent --fail --output "$out/file" --write-out '%{remote_ip} %{size_download}\n' \
@@ -59,21 +57,19 @@ own=$(got)
 echo "curl got $size bytes of content, whogoes says $own"
 check "a download is counted to within 1 percent" "$(is "$own" -ge "$size" -a "$own" -le $((size / 100 * 101)))"
 check "curl is signed by Apple and has its path" "$(holds jq --slurp --exit-status 'any(.program == "curl" and .signer == "apple" and .path == "/usr/bin/curl")' "$out/connections.json")"
-if [ -n "$helper" ]; then
-  # As root it is a program of somebody else. It has to last longer than the pause between two looks.
-  sudo curl --silent --output /dev/null --write-out '%{size_download}\n' --limit-rate 1M --resolve "speed.cloudflare.com:443:$address" \
-    "https://speed.cloudflare.com/__down?bytes=16000000" | tee "$out/root.txt"
-  sleep 20
-  root=$(($(got) - own))
-  echo "curl of root got $(cat "$out/root.txt") bytes, whogoes says $root"
-  check "a download of root is counted, without what came after the last look" "$(is "$root" -ge 9000000 -a "$root" -le 16500000)"
-fi
+# As root it is a program of somebody else. It has to last longer than the pause between two looks.
+sudo curl --silent --output /dev/null --write-out '%{size_download}\n' --limit-rate 1M --resolve "speed.cloudflare.com:443:$address" \
+  "https://speed.cloudflare.com/__down?bytes=16000000" | tee "$out/root.txt"
+sleep 20
+root=$(($(got) - own))
+echo "curl of root got $(cat "$out/root.txt") bytes, whogoes says $root"
+check "a download of root is counted, without what came after the last look" "$(is "$root" -ge 9000000 -a "$root" -le 16500000)"
 check "it opened no connection itself" "$(is -z "$(lsof -nP -a -i -p "$process" || true)")"
 
-# Hundredths of a second of processor time, of the application and of nettop.
+# Hundredths of a second of processor time of the application. The short looks of nettop come on top, 0.04 seconds each.
 used() {
   local total=0 one
-  for one in "$process" $(pgrep -x nettop || true); do
+  for one in "$process"; do
     total=$((total + $(ps -o time= -p "$one" | awk -F'[:.]' '{ print ($1 * 60 + $2) * 100 + $3 }' || echo 0)))
   done
   echo "$total"
@@ -118,16 +114,20 @@ python3 live/crowd.py "$((minutes * 60 + 60))" > "$out/crowd.txt" 2>&1 &
 crowd=$!
 sleep 45
 first=$(memory)
+middle=$first
 open_share=$(share)
 echo "window with a crowd: $open_share percent of a core, $first"
 check "with the window open it needs less than 5 percent" "$(holds below "$open_share" 5)"
 for ((minute = 2; minute < minutes; minute++)); do
   sleep 60
-  echo "minute $minute: $(memory)"
+  now=$(memory)
+  if [ "$minute" -le $((minutes / 2)) ]; then middle=$now; fi
+  echo "minute $minute: $now"
 done
 last=$(memory)
 echo "memory from $first to $last after $minutes minutes"
-check "memory stays below 150 MB and flat" "$(awk -v a="$first" -v b="$last" 'BEGIN { split(a, x); split(b, y); print (y[2] == "MB" && y[1] < 150 && y[1] - x[1] < 15) ? "true" : "false" }')"
+# The first half is for caches. After it a steady growth is a leak, however small.
+check "memory stays below 150 MB, and grows less than 3 MB in the second half" "$(awk -v a="$middle" -v b="$last" 'BEGIN { split(a, x); split(b, y); print (y[2] == "MB" && y[1] < 150 && y[1] - x[1] < 3) ? "true" : "false" }')"
 kill "$crowd" 2> /dev/null || true
 wait "$crowd" 2> /dev/null || true
 cat "$out/crowd.txt"
@@ -140,7 +140,7 @@ sleep 3
 kill "$watching" || true
 wait "$watching" || true
 cat "$out/watch.err"
-seen=$(jq --slurp 'map(select(.program == "curl")) | length' "$out/watch.json")
+seen=$(jq --slurp 'map(select(.program == "curl") | .connections) | add // 0' "$out/watch.json")
 check "each of five short connections is seen ($seen)" "$(is "$seen" -ge 5)"
 
 kill -9 "$process"

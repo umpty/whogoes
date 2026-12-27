@@ -155,7 +155,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
       NSApp.activate()
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
       // SAFETY: the window is asked for and used in the same turn, while the popover holds it.
-      unsafe popover.contentViewController?.view.window?.makeKey()
+      let panel = unsafe popover.contentViewController?.view.window
+      panel?.makeKey()
+      // Tab still reaches every button, but none of them looks chosen from the start.
+      panel?.makeFirstResponder(nil)
     }
   }
 

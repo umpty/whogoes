@@ -179,7 +179,7 @@ struct MonitorTests {
     #expect(words.amount(nothing, \.received) == "Unknown")
     #expect(words.amount(Total(amount: .zero, isPartial: false), \.sent) == "0 bytes")
     let part = Total(amount: Amount(received: 2000, sent: 0), isPartial: true)
-    #expect(words.amount(part, \.received) == "\u{2265} 2 kB")
+    #expect(words.amount(part, \.received) == "\u{2265} 2 KB")
     #expect(words.time(Made.noon - 60) == "11:59\u{202f}AM")
     #expect(words.time(Made.noon - 86400) == "Jan 14, 12:00\u{202f}PM")
     #expect(words.time(Made.noon - 40 * 86400) == "Dec 6, 2026, 12:00\u{202f}PM")

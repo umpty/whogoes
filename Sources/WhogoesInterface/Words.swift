@@ -18,18 +18,21 @@ package struct Words: Sendable {
   }
 
   package func bytes(_ count: UInt64) -> String {
-    Int64(clamping: count).formatted(
-      ByteCountFormatStyle(style: .file, spellsOutZero: false, locale: locale))
+    count == 1 ? "1 byte" : count < 1000 ? "\(count) bytes" : large(Double(count))
   }
 
   /// In KB, MB or GB, never in bytes, so that little traffic is no number that jumps.
-  package func rate(_ count: Double) -> String {
+  package func rate(_ count: Double) -> String { "\(large(count))/s" }
+
+  private func large(_ count: Double) -> String {
     var (value, unit) = (count / 1000, "KB")
-    for larger in ["MB", "GB"] where value >= 999.5 { (value, unit) = (value / 1000, larger) }
+    for larger in ["MB", "GB", "TB"] where value >= 999.5 {
+      (value, unit) = (value / 1000, larger)
+    }
     let digits = unit != "KB" && value < 99.95 ? 1 : 0
     let number = value.formatted(
       .number.precision(.fractionLength(digits)).grouping(.never).locale(locale))
-    return "\(number) \(unit)/s"
+    return "\(number) \(unit)"
   }
 
   /// The widest that a speed can be, so that its place never changes.

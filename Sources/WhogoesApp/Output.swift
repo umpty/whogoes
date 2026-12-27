@@ -112,6 +112,8 @@ struct PeerRecord: Encodable {
 
 struct ContactRecord: Encodable {
   let time: Date
+  /// How many there were to the same peer in this second.
+  let connections: Int
   let program: String
   let id: String
   let path: String?
@@ -124,6 +126,7 @@ struct ContactRecord: Encodable {
 
   init(_ entry: Entry) {
     time = entry.first
+    connections = entry.connections
     program = entry.program.name
     id = entry.program.id
     path = entry.program.path

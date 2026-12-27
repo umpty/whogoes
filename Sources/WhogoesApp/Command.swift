@@ -153,8 +153,9 @@ struct Watch: AsyncParsableCommand {
         } else {
           let via = entry.via.map { " via \($0)" } ?? ""
           let direction = entry.isIncoming ? "from" : "to"
+          let times = entry.connections > 1 ? "  \(entry.connections) times" : ""
           try Output.write(
-            "\(Output.words.time(entry.first))  \(entry.program.name)\(via)  \(direction) \(Words.address(entry.peer)) \(Words.port(entry.peer))"
+            "\(Output.words.time(entry.first))  \(entry.program.name)\(via)  \(direction) \(Words.address(entry.peer)) \(Words.port(entry.peer))\(times)"
           )
         }
       }
