@@ -2,8 +2,12 @@ import AppKit
 import ApplicationServices
 
 // Gives the window of a process a width, and measures the distances in its toolbar as it is on the screen.
-let process = pid_t(CommandLine.arguments[1])!
-let width = Double(CommandLine.arguments[2])!
+guard CommandLine.arguments.count == 3, let process = pid_t(CommandLine.arguments[1]),
+  let width = Double(CommandLine.arguments[2])
+else {
+  print("usage: toolbar <process> <width>")
+  exit(2)
+}
 let application = AXUIElementCreateApplication(process)
 
 func value(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -15,14 +19,13 @@ func children(_ element: AXUIElement) -> [AXUIElement] {
   value(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
 }
 func frame(_ element: AXUIElement) -> CGRect {
-  var (origin, size) = (CGPoint.zero, CGSize.zero)
-  if let place = value(element, kAXPositionAttribute) {
-    AXValueGetValue(place as! AXValue, .cgPoint, &origin)
+  // The frame has no name in the headers, but every element answers to it.
+  guard let found = value(element, "AXFrame"), CFGetTypeID(found) == AXValueGetTypeID() else {
+    return .zero
   }
-  if let extent = value(element, kAXSizeAttribute) {
-    AXValueGetValue(extent as! AXValue, .cgSize, &size)
-  }
-  return CGRect(origin: origin, size: size)
+  var frame = CGRect.zero
+  AXValueGetValue(unsafeDowncast(found, to: AXValue.self), .cgRect, &frame)
+  return frame
 }
 func text(_ element: AXUIElement, _ name: String) -> String {
   value(element, name) as? String ?? ""
@@ -37,10 +40,11 @@ guard let window = (value(application, kAXWindowsAttribute) as? [AXUIElement])?.
   exit(1)
 }
 var origin = CGPoint(x: 20, y: 60)
-AXUIElementSetAttributeValue(
-  window, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &origin)!)
 var size = CGSize(width: width, height: 600)
-AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+if let place = AXValueCreate(.cgPoint, &origin), let extent = AXValueCreate(.cgSize, &size) {
+  AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, place)
+  AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, extent)
+}
 sleep(2)
 print("window \(frame(window))")
 
@@ -72,7 +76,7 @@ else {
 }
 let gaps = zip(parts, parts.dropFirst()).map { $1.1.minX - $0.1.maxX }
 print("gaps \(gaps)")
-let search = parts.first { $0.0.contains("earch") }
+let search = parts.first { $0.0.lowercased().contains("search") }
 let isWide = search.map { !$0.0.hasPrefix("AXTextField") || $0.1.width >= 90 } ?? false
 let isInside = parts.allSatisfy { $0.1.maxX <= frame(window).maxX }
 print(gaps.allSatisfy { $0 >= 6 } && isWide && isInside ? "fits" : "does not fit")
