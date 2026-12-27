@@ -14,7 +14,8 @@ enum Helper {
     let reply: GuardReply
     do { reply = try GuardChannel.ask(request) } catch {
       throw Failure(
-        description: "The helper does not answer. Turn everything off with: sudo \(GuardPlace.tool) off")
+        description:
+          "The helper does not answer. Turn everything off with: sudo \(GuardPlace.tool) off")
     }
     if case .refused(let reason) = reply { throw Failure(description: reason) }
     return reply
@@ -175,7 +176,8 @@ struct Lists: AsyncParsableCommand {
       text = String(decoding: data, as: UTF8.self)
       let list = Blocklist(text)
       guard !list.isEmpty else {
-        throw Failure(description: "The list names nothing that can be blocked. Nothing was changed")
+        throw Failure(
+          description: "The list names nothing that can be blocked. Nothing was changed")
       }
       let skipped = list.skipped > 0 ? ", \(list.skipped) lines skipped" : ""
       try Output.write("\(list.domains.count) domains, \(list.networks.count) networks\(skipped)")

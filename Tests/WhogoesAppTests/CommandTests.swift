@@ -12,6 +12,10 @@ struct CommandTests {
 
   private func run(_ arguments: String...) throws -> (status: Int32, output: String, error: String)
   {
+    try run(arguments)
+  }
+
+  private func run(_ arguments: [String]) throws -> (status: Int32, output: String, error: String) {
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     let (output, error) = (home.appending(path: "output"), home.appending(path: "error"))
     for file in [output, error] { try Data().write(to: file) }
@@ -87,6 +91,44 @@ struct CommandTests {
     #expect(try run("--help").status == 0)
     #expect(try run("connections", "--help").output.contains("--since"))
     #expect(try run("--version").output == "0.1.0\n")
+  }
+
+  /// On a Mac without the helper each of them says so, and none of them claims that something is blocked.
+  @Test(
+    .enabled(if: !FileManager.default.fileExists(atPath: "/var/run/io.github.umpty.whogoes.sock")))
+  func without_the_helper_nothing_is_said_to_be_blocked() throws {
+    let list = home.appending(path: "list")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    try Data("ads.example.com\n".utf8).write(to: list)
+    for arguments in [
+      ["status"], ["on"], ["off"], ["rules"], ["block", "203.0.113.5"], ["allow", "example.com"],
+      ["unblock", "example.com"], ["blocklist", list.path], ["blocklist", "--remove"],
+    ] {
+      let result = try run(arguments)
+      #expect(result.status == 1, "\(arguments)")
+      #expect(result.error.contains("nothing is blocked"), "\(arguments)")
+      #expect(!result.output.contains("Blocked"))
+    }
+  }
+
+  @Test func rules_that_nobody_can_keep_are_wrong_usage() throws {
+    for arguments in [
+      ["block", "example.com", "--ports", "443"], ["block", "not a name"], ["block", "1.2.3"],
+      ["block", "203.0.113.5", "--ports", "0"], ["block", "203.0.113.5", "--for", "soon"],
+      ["blocklist"],
+      ["block"],
+    ] {
+      #expect(try run(arguments).status == 2, "\(arguments)")
+    }
+  }
+
+  @Test func a_list_that_names_nothing_changes_nothing() throws {
+    let list = home.appending(path: "list")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    try Data("com\n0.0.0.0/0\n".utf8).write(to: list)
+    let result = try run(["blocklist", list.path])
+    #expect(result.status == 1)
+    #expect(result.error.contains("Nothing was changed"))
   }
 
   @Test func ages_are_read() {
