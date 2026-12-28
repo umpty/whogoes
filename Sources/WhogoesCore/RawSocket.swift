@@ -1,6 +1,6 @@
 /// A socket as the system lists it, before anybody asked which program its process is.
 package struct RawSocket: Sendable, Equatable {
-  package struct End: Sendable, Equatable {
+  package struct End: Sendable, Hashable {
     package let address: Address?
     package let port: UInt16
 
@@ -27,16 +27,39 @@ package struct RawSocket: Sendable, Equatable {
     package let starter: String?
     /// The file that an interpreter such as python runs.
     package let script: String?
-    /// What the kernel checked when it started the process. It is still right when the file is gone.
-    package let kernel: Signer
+    package let code: Code
+    package let starterCode: Code
 
     package init(
-      path: String?, starter: String?, script: String? = nil, kernel: Signer = .unknown
+      path: String?, starter: String?, script: String? = nil, code: Code = Code(),
+      starterCode: Code = Code()
     ) {
       self.path = path
       self.starter = starter
       self.script = script
-      self.kernel = kernel
+      self.code = code
+      self.starterCode = starterCode
+    }
+  }
+
+  /// What the kernel says about the code that a process runs. It stays right when the file is gone or replaced.
+  package struct Code: Sendable, Hashable {
+    /// Which process it was, so that somebody else can be asked while it runs.
+    package var process: Int32?
+    /// The hash that stands for all of the code. A file with the same one is the file that runs.
+    package var hash: [UInt8]?
+    /// Only when the kernel followed the signature to Apple itself. `nobody` when there is no signature at all.
+    package var signer: Signer
+    package var identifier: String?
+
+    package init(
+      process: Int32? = nil, hash: [UInt8]? = nil, signer: Signer = .unknown,
+      identifier: String? = nil
+    ) {
+      self.process = process
+      self.hash = hash
+      self.signer = signer
+      self.identifier = identifier
     }
   }
 

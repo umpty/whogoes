@@ -1,12 +1,15 @@
+import Darwin
 import Foundation
 import Security
 import WhogoesCore
 
 /// Who signed a file, checked and not only read.
-enum Signatures {
+package enum Signatures {
   struct Finding: Sendable, Equatable {
     let signer: Signer
     let identifier: String?
+    /// Those of the file, one for each architecture. The kernel names the one that a process runs.
+    var hashes: Set<[UInt8]> = []
     /// Whether another look later can find something else: a file that is just being replaced looks broken.
     var isFinal: Bool { signer != .unknown && signer != .broken }
   }
@@ -32,7 +35,10 @@ enum Signatures {
       code, SecCSFlags(rawValue: kSecCSSigningInformation), &information)
     let facts = information as? [String: Any] ?? [:]
     let identifier = facts[kSecCodeInfoIdentifier as String] as? String
-    func finding(_ signer: Signer) -> Finding { Finding(signer: signer, identifier: identifier) }
+    let hashes = hashes(of: path)
+    func finding(_ signer: Signer) -> Finding {
+      Finding(signer: signer, identifier: identifier, hashes: hashes)
+    }
 
     switch SecStaticCodeCheckValidity(code, flags, nil) {
     case errSecSuccess: break
@@ -60,6 +66,41 @@ enum Signatures {
     guard holds(code, "certificate leaf[subject.OU] = \"\(team)\"") else { return finding(.nobody) }
     let certificates = facts[kSecCodeInfoCertificates as String] as? [SecCertificate]
     return finding(.developer(team: team, name: certificates?.first.flatMap(name)))
+  }
+
+  /// The hashes of the code in a file, one for each architecture.
+  package static func hashes(of path: String) -> Set<[UInt8]> {
+    let kinds = [CPU_TYPE_ARM64, CPU_TYPE_X86_64]
+    return kinds.reduce(into: []) { found, kind in
+      let wanted = [kSecCodeAttributeArchitecture: Int(kind)] as CFDictionary
+      var code: SecStaticCode?
+      var information: CFDictionary?
+      // SAFETY: as above.
+      guard
+        unsafe SecStaticCodeCreateWithPathAndAttributes(
+          URL(filePath: path) as CFURL, [], wanted, &code) == errSecSuccess, let code,
+        unsafe SecCodeCopySigningInformation(code, [], &information) == errSecSuccess,
+        let facts = information as? [String: Any]
+      else { return }
+      for hash in facts[kSecCodeInfoCdHashes as String] as? [Data] ?? [] {
+        found.insert([UInt8](hash))
+      }
+    }
+  }
+
+  /// The hash of the code that `process` runs, from the documented interface. It only works while the process runs.
+  static func hash(of process: Int32) -> [UInt8]? {
+    var (running, file): (SecCode?, SecStaticCode?)
+    var information: CFDictionary?
+    let wanted = [kSecGuestAttributePid: Int(process)] as CFDictionary
+    // SAFETY: as above.
+    guard unsafe SecCodeCopyGuestWithAttributes(nil, wanted, [], &running) == errSecSuccess,
+      let running, SecCodeCheckValidity(running, [], nil) == errSecSuccess,
+      unsafe SecCodeCopyStaticCode(running, [], &file) == errSecSuccess, let file,
+      unsafe SecCodeCopySigningInformation(file, [], &information) == errSecSuccess,
+      let hash = (information as? [String: Any])?[kSecCodeInfoUnique as String] as? Data
+    else { return nil }
+    return [UInt8](hash)
   }
 
   private static func holds(_ code: SecStaticCode, _ text: String) -> Bool {

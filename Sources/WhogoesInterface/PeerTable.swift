@@ -13,7 +13,7 @@ struct PeerTable: NSViewRepresentable {
   let copy: (String) -> Void
 
   enum Column: String, CaseIterable {
-    case address, program, owner, port, received, sent, last, first
+    case address, program, received, sent, last, owner, port, first
 
     var width: (least: CGFloat, usual: CGFloat) {
       switch self {
@@ -227,9 +227,17 @@ struct PeerTable: NSViewRepresentable {
   }
 }
 
-private final class CopyingTable: NSTableView {
+final class CopyingTable: NSTableView {
   var copies: () -> Void = {}
   @objc func copy(_ sender: Any?) { copies() }
+
+  /// With the tab key, nobody would see without a chosen row where the keys go. A click chooses its own.
+  override func becomeFirstResponder() -> Bool {
+    if NSApp?.currentEvent?.type == .keyDown, selectedRow < 0, numberOfRows > 0 {
+      selectRowIndexes([max(0, row(at: visibleRect.origin))], byExtendingSelection: false)
+    }
+    return super.becomeFirstResponder()
+  }
 }
 
 /// One line of text, with a symbol or a quiet word behind it.

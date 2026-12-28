@@ -39,14 +39,22 @@ final class Database {
     unsafe sqlite3_busy_timeout(handle, 5000)
   }
 
-  deinit {
-    // SAFETY: every statement was finished in `run`, and nobody has the handle any more.
+  deinit { close() }
+
+  /// SQLite removes files by their name when it closes, so this comes before another file gets that name.
+  func close() {
+    // SAFETY: every statement was finished in `run`. Without a handle the call does nothing.
     unsafe sqlite3_close_v2(handle)
+    unsafe handle = nil
   }
 
   /// Runs one statement and returns its rows.
   @discardableResult
   func run(_ sql: String, _ values: [Value] = []) throws -> [[Value]] {
+    // SAFETY: only compared.
+    guard unsafe handle != nil else {
+      throw StorageError(description: "History: closed", isDamaged: false)
+    }
     var statement: OpaquePointer?
     // SAFETY: SQLite copies the text. The statement is finished before this function returns.
     let code = unsafe sqlite3_prepare_v2(handle, sql, -1, &statement, nil)

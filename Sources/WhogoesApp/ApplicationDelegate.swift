@@ -24,6 +24,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
   private var window: MonitorWindow?
   private var settings: NSWindow?
   private var icons: [String: NSImage] = [:]
+  private let owners = ApplicationDelegate.table()
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     endOtherCopies()
@@ -72,22 +73,15 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
   /// A history that cannot be read is put aside, never deleted.
   private func openHistory() -> History? {
     do {
-      return try History(file: History.file, owners: Self.owners())
-    } catch let error as StorageError where error.isDamaged {
-      do {
-        try DamagedHistory.putAside(History.file, at: Date())
-        return try History(file: History.file, owners: Self.owners())
-      } catch {
-        tell("The history cannot be read", "\(error)")
-      }
+      return try History.open(file: History.file, owners: owners)
     } catch {
       tell("The history cannot be opened", "\(error)")
+      return nil
     }
-    return nil
   }
 
   /// Without the table everything works, and nobody is named as the owner of an address.
-  private static func owners() -> Owners? {
+  private static func table() -> Owners? {
     guard let file = Bundle.main.url(forResource: "owners", withExtension: "xz"),
       let data = try? Data(contentsOf: file)
     else { return nil }
@@ -210,7 +204,7 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
   @objc func openSettings() {
     popover.close()
     if settings == nil {
-      let view = SettingsView(preferences: preferences) { [weak self] in
+      let view = SettingsView(preferences: preferences, owners: owners?.date) { [weak self] in
         Task { await self?.monitor?.removeAll() }
       }
       let window = NSWindow(contentViewController: NSHostingController(rootView: view))

@@ -30,21 +30,39 @@ def owner(description: str) -> str:
     return "".join(character for character in name if character.isprintable())[:LONGEST_NAME].strip()
 
 
-def read(path: str) -> list[tuple[int, int, tuple[str, str]]]:
-    rows: list[tuple[int, int, tuple[str, str]]] = []
+NOBODY = ("", "")
+Row = tuple[int, int, tuple[str, str]]
+
+
+def parts(version: int, first: int, last: int, who: tuple[str, str]) -> list[Row]:
+    """The table has room for the first half of an IPv6 address. Where one half has several owners, none is named."""
+    if version == 4:
+        return [(4, first, who)]
+    start, end, half = first >> 64, last >> 64, (1 << 64) - 1
+    is_cut, is_short = first & half != 0, last & half != half
+    if start == end:
+        return [(6, start, NOBODY if is_cut or is_short else who)]
+    rows: list[Row] = [(6, start, NOBODY)] if is_cut else []
+    if start + is_cut <= end - is_short:
+        rows.append((6, start + is_cut, who))
+    return rows + ([(6, end, NOBODY)] if is_short else [])
+
+
+def read(path: str) -> list[Row]:
+    rows: list[Row] = []
     with gzip.open(path, "rt", encoding="utf-8") as lines:
         for line in lines:
-            first, _, network, country, description = line.rstrip("\n").split("\t")
+            first, last, network, country, description = line.rstrip("\n").split("\t")
             address = ipaddress.ip_address(first)
-            start = int(address) if address.version == 4 else int(address) >> 64
-            is_known = network != "0"
             who = (owner(description), country if len(country) == 2 and country.isalpha() else "")
-            entry = (address.version, start, who if is_known else ("", ""))
-            if rows and rows[-1][0] == entry[0] and rows[-1][2] == entry[2]:
-                continue
-            if rows and rows[-1][:2] == entry[:2]:
-                rows.pop()
-            rows.append(entry)
+            for entry in parts(
+                address.version, int(address), int(ipaddress.ip_address(last)), who if network != "0" else NOBODY
+            ):
+                if rows and rows[-1][0] == entry[0] and rows[-1][2] == entry[2]:
+                    continue
+                if rows and rows[-1][:2] == entry[:2]:
+                    rows.pop()
+                rows.append(entry)
     return rows
 
 

@@ -13,7 +13,7 @@ package struct Notice: Equatable, Sendable {
   private static let learning: TimeInterval = 86_400
   private static let named = 3
 
-  package init?(_ news: News, entries: [Entry], began: Date?, now: Date) {
+  package init?(_ news: News, began: Date?, now: Date) {
     let changed = news.programs.filter { news.changes[$0.id] != nil }
     if let program = changed.first {
       let former = news.changes[program.id].map(Words.signer) ?? ""
@@ -25,25 +25,20 @@ package struct Notice: Equatable, Sendable {
     }
     guard let began, now.timeIntervalSince(began) > Self.learning else { return nil }
     // Who only talks to this network, or listens, is no news to anybody.
-    let outside = news.programs.filter { program in
-      entries.contains {
-        $0.program.id == program.id && !$0.isIncoming
-          && $0.peer.address.map { Reach($0) == .internet } ?? false
-      }
-    }
+    let outside = news.outside
     guard let first = outside.first else { return nil }
     guard outside.count > 1 else {
-      let peers = entries.filter { $0.program.id == first.id }.compactMap(\.peer.address)
       self.init(
-        title: "\(first.name) is new",
-        text: "\(Words.signer(first.signer))\nConnects to \(peers.first.map { "\($0)" } ?? "")",
-        program: first.id)
+        title: "\(first.program.name) is new",
+        text: "\(Words.signer(first.program.signer))\nConnects to \(Words.address(first.peer))",
+        program: first.program.id)
       return
     }
     let more = outside.count > Self.named ? " and \(outside.count - Self.named) more" : ""
     self.init(
       title: "\(outside.count) programs are new",
-      text: outside.prefix(Self.named).map(\.name).joined(separator: ", ") + more, program: nil)
+      text: outside.prefix(Self.named).map(\.program.name).joined(separator: ", ") + more,
+      program: nil)
   }
 
   private init(title: String, text: String, program: Program.ID?) {

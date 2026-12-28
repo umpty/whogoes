@@ -77,6 +77,33 @@ struct NettopReaderTests {
     #expect(sample.unread == 3)
   }
 
+  @Test func quic_is_read_and_a_line_of_another_kind_leaves_the_rest() throws {
+    let sample = try sample([
+      "mail.1,,,1,1,", "tcp4 192.0.2.1:1<->198.51.100.7:443,en0,Established,1,1,",
+      "quic4 192.0.2.1:2<->198.51.100.7:443,en0,,2,2,",
+      "quic6 2001:db8::5.3<->2001:db8::1.443,en0,,3,3,",
+      "sctp4 192.0.2.1:4<->198.51.100.7:443,en0,,4,4,",
+      "udp4 192.0.2.1:5<->198.51.100.7:443,en0,,5,5,",
+    ])
+    #expect(sample.sockets.map(\.local.port) == [1, 2, 3, 5])
+    #expect(sample.sockets.map(\.transport.rawValue) == ["tcp", "quic", "quic", "udp"])
+    #expect(sample.sockets.map(\.name) == ["mail", "mail", "mail", "mail"])
+    #expect(sample.unread == 1)
+  }
+
+  /// A program chooses its own name, so it can look like a socket. What follows must not count for the one before.
+  @Test(arguments: [
+    "tcp6 ::1.5<->::2.77", "quic7 a<->b.77", "udp4 *:5<->1.1.1.1:5.77", "tcp6 *.5<->*.77",
+  ])
+  func a_name_that_looks_like_a_socket_hides_nobody(_ name: String) throws {
+    let sample = try sample([
+      "mail.1,,,1,1,", "\(name),,,9,9,",
+      "tcp4 192.0.2.1:1<->198.51.100.7:443,en0,Established,9,9,",
+    ])
+    #expect(sample.sockets.isEmpty)
+    #expect(sample.unread == 2)
+  }
+
   @Test func only_the_first_look_is_older() throws {
     var reader = NettopReader()
     let socket = "tcp4 192.0.2.1:1<->198.51.100.7:2,en0,Established,1,1,"

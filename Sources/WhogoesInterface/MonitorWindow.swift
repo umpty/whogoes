@@ -1,6 +1,25 @@
 package import AppKit
 import SwiftUI
 
+/// The list of SwiftUI keeps the tab key among its own, so the window makes the step from one half to the other.
+private final class Frame: NSWindow {
+  override func sendEvent(_ event: NSEvent) {
+    let keys = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    guard event.type == .keyDown, event.charactersIgnoringModifiers == "\t", keys.isEmpty,
+      let list = firstResponder as? NSTableView, !(list is CopyingTable),
+      let table = contentView.flatMap(Self.table)
+    else {
+      super.sendEvent(event)
+      return
+    }
+    makeFirstResponder(table)
+  }
+
+  private static func table(in view: NSView) -> CopyingTable? {
+    view as? CopyingTable ?? view.subviews.lazy.compactMap { table(in: $0) }.first
+  }
+}
+
 /// The window: programs on the left, whom they talk to on the right. Its frame and its toolbar are those of AppKit,
 /// which keeps their distances the same on every version of macOS.
 @MainActor
@@ -32,7 +51,7 @@ package final class MonitorWindow: NSObject, NSToolbarDelegate, NSSearchFieldDel
     content.minimumThickness = Theme.Size.least.width - Theme.Size.sidebar.usual
     split.addSplitViewItem(sidebar)
     split.addSplitViewItem(content)
-    window = NSWindow(contentViewController: split)
+    window = Frame(contentViewController: split)
     super.init()
     window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
     window.toolbarStyle = .unified

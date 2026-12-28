@@ -87,6 +87,12 @@ package struct Ledger: Sendable {
     entries[key] = entry
   }
 
+  /// The same socket, told by another source from now on.
+  package mutating func move(_ socket: String, to other: String) {
+    guard sockets[other] == nil, let known = sockets.removeValue(forKey: socket) else { return }
+    sockets[other] = known
+  }
+
   package mutating func forget(_ socket: String) { sockets[socket] = nil }
 
   /// Forgets every socket of a source that is not in `open`.

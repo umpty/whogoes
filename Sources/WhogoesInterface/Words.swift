@@ -58,6 +58,15 @@ package struct Words: Sendable {
     return "\(date.formatted(day)), \(date.formatted(time))"
   }
 
+  /// `2026-12-27` as the user writes a day.
+  package static func day(_ text: String, locale: Locale = .autoupdatingCurrent) -> String {
+    let form = Date.ISO8601FormatStyle(timeZone: .gmt).year().month().day()
+    guard let date = try? form.parse(text) else { return text }
+    var style = Date.FormatStyle(date: .long, time: .omitted, locale: locale)
+    style.timeZone = .gmt
+    return date.formatted(style)
+  }
+
   package static func signer(_ signer: Signer) -> String {
     switch signer {
     case .apple: "Apple"
@@ -108,13 +117,22 @@ package struct Words: Sendable {
   package static func port(_ peer: Peer) -> String {
     guard peer.port > 0 else { return "" }
     if let service = services[peer.transport]?[peer.port] { return "\(peer.port) \(service)" }
-    return peer.transport == .udp ? "\(peer.port) UDP" : "\(peer.port)"
+    switch peer.transport {
+    case .tcp: return "\(peer.port)"
+    case .udp: return "\(peer.port) UDP"
+    case .quic: return "\(peer.port) QUIC"
+    }
+  }
+
+  /// What macOS told and what could not be understood.
+  package static func unread(_ lines: Int) -> String? {
+    lines == 0 ? nil : lines == 1 ? "1 connection unreadable" : "\(lines) connections unreadable"
   }
 
   package static func sight(_ sight: Sight) -> String? {
     switch sight {
     case .starting, .everything: nil
-    case .ownPrograms: "System programs unknown"
+    case .partly: "Not all programs seen"
     case .nothing: "Connections unknown"
     }
   }

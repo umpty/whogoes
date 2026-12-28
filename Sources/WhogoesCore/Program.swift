@@ -60,7 +60,7 @@ package enum Signer: Hashable, Sendable {
 
 /// A program that uses the network. What belongs to one application counts as that application.
 package struct Program: Hashable, Sendable, Identifiable {
-  /// Made of the signature where there is one, so that another program with the same name is another program.
+  /// Made of the signature and the place, so that another program with the same name is another program.
   package let id: String
   package let name: String
   /// The application or the file.
@@ -76,18 +76,33 @@ package struct Program: Hashable, Sendable, Identifiable {
 
   /// `identifier` is the one in the signature.
   package init(name: String, path: String?, signer: Signer, identifier: String?) {
+    let word = identifier ?? ""
     let id =
-      switch (signer, signer.team, identifier, path) {
-      case (.apple, _, let identifier?, _): "apple:\(identifier)"
-      case (_, let team?, let identifier?, _): "team:\(team):\(identifier)"
-      case (_, _, _, let path?): "path:\(Self.lasting(path))"
-      default: "name:\(name)"
+      switch (signer, signer.team, path) {
+      case (_, _, nil): "name:\(name)"
+      case (.apple, _, let path?): Self.id("apple:\(word)", at: path)
+      case (_, let team?, let path?): Self.id("team:\(team):\(word)", at: path)
+      // Nobody knows who it is, so it is never the same as one that is known.
+      case (.unknown, _, let path?): "unknown:\(path)"
+      case (_, _, let path?): "path:\(Self.lasting(path))"
       }
     self.init(id: id, name: name.printable, path: path, signer: signer)
   }
 }
 
 extension Program {
+  /// An application is the same one wherever it lies. The name of anything else says little, and a copy of it is
+  /// another program.
+  package static func id(_ signature: String, at path: String) -> String {
+    if path.hasSuffix(".app") { return signature }
+    let parts = lasting(path).split(separator: "/", omittingEmptySubsequences: false)
+    // `versions/2.1.353` is the same program after its update.
+    let lasting = parts.map { part in
+      part.contains(".") && part.allSatisfy { $0.isNumber || $0 == "." } ? "*" : part
+    }
+    return "\(signature):\(lasting.joined(separator: "/"))"
+  }
+
   /// Homebrew puts each version in a folder of its own. An update is still the same program.
   private static func lasting(_ path: String) -> String {
     var parts = path.split(separator: "/", omittingEmptySubsequences: false)

@@ -1,4 +1,4 @@
-package enum Transport: String, Sendable, Hashable, CaseIterable { case tcp, udp }
+package enum Transport: String, Sendable, Hashable, CaseIterable { case tcp, udp, quic }
 
 /// The other side of a connection.
 package struct Peer: Hashable, Sendable {
