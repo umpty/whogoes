@@ -87,10 +87,13 @@ final class Statistics: Sendable {
   private let state = Mutex(State())
   private let tell: @Sendable (Event) -> Void
 
-  init?(tell: @escaping @Sendable (Event) -> Void) {
+  private let parts: Undocumented
+
+  init?(using parts: Undocumented = Undocumented(), tell: @escaping @Sendable (Event) -> Void) {
     guard let functions = unsafe Functions() else { return nil }
     unsafe self.functions = functions
     self.tell = tell
+    self.parts = parts
     let created = unsafe functions.create(nil, queue) { [weak self] source in
       unsafe self?.follow(source)
     }
@@ -123,7 +126,10 @@ final class Statistics: Sendable {
   private func update(_ number: UInt64, _ facts: NSDictionary) {
     let changed: RawSocket? = state.withLock { state in
       let known = state.sockets[number]
-      guard let socket = Self.socket(facts, number, known, isOlder: state.isStarting) else {
+      guard
+        let socket = Self.socket(
+          facts, number, known, isOlder: state.isStarting, using: parts)
+      else {
         return nil
       }
       state.sockets[number] = socket
@@ -133,7 +139,8 @@ final class Statistics: Sendable {
   }
 
   private static func socket(
-    _ facts: NSDictionary, _ number: UInt64, _ known: RawSocket?, isOlder: Bool
+    _ facts: NSDictionary, _ number: UInt64, _ known: RawSocket?, isOlder: Bool,
+    using parts: Undocumented
   ) -> RawSocket? {
     let amount: Amount? =
       if let received = facts["rxBytes"] as? UInt64, let sent = facts["txBytes"] as? UInt64 {
@@ -151,7 +158,8 @@ final class Statistics: Sendable {
       transport: provider == "UDP" ? .udp : .tcp,
       local: end(facts["localAddress"] as? Data), remote: end(facts["remoteAddress"] as? Data),
       isListening: facts["TCPState"] as? String == "Listen", amount: amount,
-      isOlder: known?.isOlder ?? isOlder, origin: known?.origin ?? Processes.origin(of: process))
+      isOlder: known?.isOlder ?? isOlder,
+      origin: known?.origin ?? Processes.origin(of: process, using: parts))
   }
 
   /// Reads a `sockaddr_in` or a `sockaddr_in6`.

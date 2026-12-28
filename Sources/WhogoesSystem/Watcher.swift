@@ -13,7 +13,7 @@ package actor Watcher: Watching {
   /// So long a look still counts as what is there now.
   private static let patience: TimeInterval = 35
 
-  private let resolver = Resolver()
+  private let resolver: Resolver
   private var ledger = Ledger()
   private var statistics: Statistics?
   private let nettop = Nettop()
@@ -23,18 +23,25 @@ package actor Watcher: Watching {
   private var began: Date?
   private var lastLook: Date?
   private var hasStatistics = false
+  /// The processes that the framework tells about.
+  private var told: Set<Int32> = []
   /// When all sockets were asked for, until the answer was read. Answers never pile up behind a slow reader.
   private var asked: Date?
   private var task: Task<Void, Never>?
   private var feed: AsyncStream<Event>.Continuation?
 
-  package init() {}
+  private let parts: Undocumented
+
+  package init(using parts: Undocumented = Undocumented()) {
+    self.parts = parts
+    resolver = Resolver(using: parts)
+  }
 
   package func start() {
     guard task == nil else { return }
     let (events, feed) = AsyncStream.makeStream(of: Event.self)
     self.feed = feed
-    statistics = Statistics { feed.yield(.statistics($0)) }
+    statistics = !parts.statistics ? nil : Statistics(using: parts) { feed.yield(.statistics($0)) }
     ask(at: Date())
     began = Date()
     look(at: Date())
@@ -64,8 +71,10 @@ package actor Watcher: Watching {
     switch event {
     case .statistics(.all(let sockets)):
       (hasStatistics, asked) = (true, nil)
+      told = Set(sockets.map(\.process))
       see(sockets, from: "statistics", isAll: true, at: date)
     case .statistics(.changed(let socket)):
+      told.insert(socket.process)
       see([socket], from: "statistics", isAll: false, at: date)
     case .statistics(.closed(let socket)):
       see([socket], from: "statistics", isAll: false, at: date)
@@ -74,6 +83,9 @@ package actor Watcher: Watching {
       lastSample = date
       let user = getuid()
       let sockets = sample.sockets.filter { socket in
+        // The other source tells at once and to the last byte. Mostly about our own programs, and sometimes about one of
+        // somebody else. What it tells is not counted a second time.
+        guard !told.contains(socket.process) else { return false }
         guard hasStatistics else { return true }
         // Our own programs are told at once and to the last byte by the other source.
         return Processes.user(of: socket.process).map { $0 != user } ?? false

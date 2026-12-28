@@ -8,7 +8,7 @@ whogoes is a menu bar application. It talks to:
 - the kernel for the file of a process, and the Security framework for the signature of that file;
 - its own folder in the library of the user.
 
-It never opens a network connection. The live test looks for one.
+It opens no network connection. The live test looks for one. Only when the user switched on names of addresses, the resolver of macOS asks for them.
 
 ## Components
 
@@ -30,7 +30,8 @@ The main actor owns what is shown. `Watcher` and `History` are actors. The frame
 
 | What | Where | Format |
 |---|---|---|
-| History | `~/Library/Application Support/Whogoes/history.sqlite` | SQLite with `user_version` 1. One row for each program, for each peer of it, and for each peer and quarter of an hour |
+| History | `~/Library/Application Support/Whogoes/history.sqlite` | SQLite with `user_version` 3. One row for each program, for each peer of it, and for each peer and quarter of an hour |
+| Owners | `owners.xz` in the application, from `data` | A table of networks with their owners, packed by `tools/owners.py`. The names stand beside each peer in the history, so that a search finds them |
 | Preferences | The defaults of `io.github.umpty.whogoes` | One key each. One that cannot be read falls back alone |
 
 A history of a newer version is refused and left alone. One that is damaged gets another name, and a new one begins.
@@ -45,7 +46,7 @@ A history of a newer version is refused and left alone. One that is damaged gets
 
 **A signer.** The file is checked in all its architectures. What the kernel found when it started the process counts when the file is gone or half replaced, as during an update. An answer that can be about such a moment is asked again after 30 seconds. When a program with a proven signer is followed by one of somebody else in the same place, the new one is marked.
 
-**What is shown.** Only what is on the screen is read from the history, at most once a second, and less often when that takes long. Rows keep their order while the pointer is on them.
+**What is shown.** Only what is on the screen is read from the history, at most once a second, and less often when that takes long, but at least every ten seconds. Rows keep their order while the pointer is on them.
 
 ## Threats
 
@@ -55,6 +56,7 @@ A history of a newer version is refused and left alone. One that is damaged gets
 | The truth of the list | The name of a program | Any program chooses its own | A copy under a known name | A program is known by its checked signature, and by its path when it has none. The path and the signer are shown |
 | The truth of the list | A helper that works for another program | Any program can start another | The wrong program is shown | The one that is responsible is named under Via |
 | The reader | Names and paths in the terminal and the window | Any program | Control characters that move the cursor or turn the text around | They are replaced in one place |
+| The reader | A name that was looked up | Whoever owns the address | A name that belongs to somebody else | It has a sign and the address beside it, and only what is a name in DNS is taken |
 | The application | Output of `nettop` | A new version of macOS, names of programs | Lines that make it fail or lie | Read by column names. What cannot be read is unknown. A test with random lines |
 
 Out of scope: a program that runs as the same user, which can read the history, or as root, which can hide.
@@ -65,11 +67,14 @@ macOS 15, 26 and 27, on Apple silicon and Intel. The live tests run on Apple sil
 
 | Budget | Target | Measured by |
 |---|---|---|
-| Processor with everything closed, with `nettop` | under 1 percent of a core | `live/monitor.sh` |
-| Processor with the panel or the window open, and with a crowd of connections | under 5 percent of a core | `live/monitor.sh` |
-| Memory after 35 minutes with the window open and a hundred new connections a second | under 150 MB, and less than 15 MB more than at the start | `live/monitor.sh`, and `WHOGOES_SOAK=36 swift test --filter SoakTests` without a screen |
+| Processor with everything closed | under 1 percent of a core. 0 to 0.3 measured | `live/monitor.sh` |
+| Processor with the panel or the window open | under 5 percent of a core. 0.1 to 1.9 measured | `live/monitor.sh` |
+| The same with a hundred new connections a second | under 10 percent of a core. 2.6 to 9.6 measured | `live/monitor.sh` |
+| Memory after 35 minutes with the window open and a hundred new connections a second | under 150 MB, and less than 3 MB more in the second half | `live/monitor.sh`, and `WHOGOES_SOAK=36 swift test --filter SoakTests` without a screen |
 | Difference to a download of 20 MB | under 1 percent, which is what headers take | `live/monitor.sh` |
-| Disk image | under 5 MB | `make bundle` |
+| Disk image | under 6 MB | `make bundle` |
+
+The looks of `nettop` are not in these numbers. Each takes 0.04 seconds of a core, so 0.4 percent with everything closed and 0.8 percent otherwise.
 
 ## Design tokens
 

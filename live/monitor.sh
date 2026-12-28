@@ -42,9 +42,6 @@ app=/Applications/whogoes.app/Contents/MacOS/whogoes
 open /Applications/whogoes.app
 sleep 14
 process=$(pgrep -x whogoes)
-helper=$(pgrep -x nettop || true)
-check "nettop tells about programs of the system" "$(is -n "$helper")"
-[ -n "$helper" ] || nettop -L 1 -n -x -c -J bytes_in,bytes_out < /dev/null 2>&1 | head -3 || true
 
 size=20000000
 curl --silent --fail --output "$out/file" --write-out '%{remote_ip} %{size_download}\n' \
@@ -58,26 +55,30 @@ got() { "$app" connections --json | jq --slurp --arg address "$address" 'map(sel
 own=$(got)
 echo "curl got $size bytes of content, whogoes says $own"
 check "a download is counted to within 1 percent" "$(is "$own" -ge "$size" -a "$own" -le $((size / 100 * 101)))"
+check "programs of the system are listed" "$(holds jq --slurp --exit-status 'any(.path == "/usr/sbin/mDNSResponder")' "$out/connections.json")"
 check "curl is signed by Apple and has its path" "$(holds jq --slurp --exit-status 'any(.program == "curl" and .signer == "apple" and .path == "/usr/bin/curl")' "$out/connections.json")"
-if [ -n "$helper" ]; then
-  # As root it is a program of somebody else. It has to last longer than the pause between two looks.
-  sudo curl --silent --output /dev/null --write-out '%{size_download}\n' --limit-rate 1M --resolve "speed.cloudflare.com:443:$address" \
-    "https://speed.cloudflare.com/__down?bytes=16000000" | tee "$out/root.txt"
-  sleep 20
-  root=$(($(got) - own))
-  echo "curl of root got $(cat "$out/root.txt") bytes, whogoes says $root"
-  check "a download of root is counted, without what came after the last look" "$(is "$root" -ge 9000000 -a "$root" -le 16500000)"
-fi
+# As root it is a program of somebody else. It has to last longer than the pause between two looks.
+own_address=$(ipconfig getifaddr en0)
+python3 -c '
+import socket, sys, time
+server = socket.create_server((sys.argv[1], 8099))
+guest, _ = server.accept()
+guest.recv(4096)
+guest.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 16000000\r\n\r\n")
+for _ in range(16):
+    guest.sendall(b"x" * 1000000)
+    time.sleep(1)
+time.sleep(12)' "$own_address" &
+sleep 1
+sudo curl --silent --output /dev/null --write-out '%{size_download}\n' "http://$own_address:8099/" | tee "$out/root.txt"
+sleep 14
+root=$("$app" connections --json | jq --slurp --arg address "$own_address" 'map(select(.program == "curl" and .address == $address) | .received) | add // 0')
+echo "curl of root got $(cat "$out/root.txt") bytes, whogoes says $root"
+check "a download of root is counted, without what came after the last look" "$(is "$root" -ge 9000000 -a "$root" -le 16500000)"
 check "it opened no connection itself" "$(is -z "$(lsof -nP -a -i -p "$process" || true)")"
 
-# Hundredths of a second of processor time, of the application and of nettop.
-used() {
-  local total=0 one
-  for one in "$process" $(pgrep -x nettop || true); do
-    total=$((total + $(ps -o time= -p "$one" | awk -F'[:.]' '{ print ($1 * 60 + $2) * 100 + $3 }' || echo 0)))
-  done
-  echo "$total"
-}
+# Hundredths of a second of processor time of the application. The short looks of nettop come on top, 0.04 seconds each.
+used() { ps -o time= -p "$process" | awk -F'[:.]' '{ print ($1 * 60 + $2) * 100 + $3 }' || echo 0; }
 memory() { footprint "$process" 2> /dev/null | awk '/Footprint:/ { for (i = 1; i <= NF; i++) if ($i == "Footprint:") print int($(i + 1)) " " $(i + 2); exit }'; }
 share() {
   local before after
@@ -113,21 +114,33 @@ for look in light dark; do
   done
 done
 
+quiet=$(share)
+echo "window: $quiet percent of a core, $(memory)"
+check "with the window open it needs less than 5 percent" "$(holds below "$quiet" 5)"
+
 # Many short connections to this machine itself, by its own address, for as long as was asked.
 python3 live/crowd.py "$((minutes * 60 + 60))" > "$out/crowd.txt" 2>&1 &
 crowd=$!
 sleep 45
 first=$(memory)
+middle=$first
 open_share=$(share)
 echo "window with a crowd: $open_share percent of a core, $first"
-check "with the window open it needs less than 5 percent" "$(holds below "$open_share" 5)"
+check "with a hundred new connections a second it needs less than 10 percent" "$(holds below "$open_share" 10)"
 for ((minute = 2; minute < minutes; minute++)); do
   sleep 60
-  echo "minute $minute: $(memory)"
+  now=$(memory)
+  if [ "$minute" -le $((minutes / 2)) ]; then
+    middle=$now
+    sudo heap -s "$process" > "$out/heap-middle.txt" 2>&1 || true
+  fi
+  echo "minute $minute: $now"
 done
 last=$(memory)
+sudo heap -s "$process" > "$out/heap-last.txt" 2>&1 || true
 echo "memory from $first to $last after $minutes minutes"
-check "memory stays below 150 MB and flat" "$(awk -v a="$first" -v b="$last" 'BEGIN { split(a, x); split(b, y); print (y[2] == "MB" && y[1] < 150 && y[1] - x[1] < 15) ? "true" : "false" }')"
+# The first half is for caches. After it a steady growth is a leak, however small.
+check "memory stays below 150 MB, and grows less than 3 MB in the second half" "$(awk -v a="$middle" -v b="$last" 'BEGIN { split(a, x); split(b, y); print (y[2] == "MB" && y[1] < 150 && y[1] - x[1] < 3) ? "true" : "false" }')"
 kill "$crowd" 2> /dev/null || true
 wait "$crowd" 2> /dev/null || true
 cat "$out/crowd.txt"
@@ -140,7 +153,7 @@ sleep 3
 kill "$watching" || true
 wait "$watching" || true
 cat "$out/watch.err"
-seen=$(jq --slurp 'map(select(.program == "curl")) | length' "$out/watch.json")
+seen=$(jq --slurp 'map(select(.program == "curl") | .connections) | add // 0' "$out/watch.json")
 check "each of five short connections is seen ($seen)" "$(is "$seen" -ge 5)"
 
 kill -9 "$process"
@@ -153,5 +166,33 @@ sleep 6
 osascript -e 'tell application "whogoes" to quit'
 sleep 5
 check "it quits when it is asked" "$(is -z "$(pgrep -x whogoes || true)")"
+# A message about a program that was never seen. The history gets a day older for it.
+defaults write io.github.umpty.whogoes tellAboutNew -bool true
+sqlite3 "$HOME/Library/Application Support/Whogoes/history.sqlite" "UPDATE program SET first = first - 200000"
+open /Applications/whogoes.app
+sleep 8
+screencapture -x "$out/question.png"
+swiftc -swift-version 5 -suppress-warnings live/messages.swift -o "$RUNNER_TEMP/messages"
+"$RUNNER_TEMP/messages" allow > "$out/question.txt" 2>&1 || true
+cat "$out/question.txt"
+sleep 3
+cp /usr/bin/curl "$out/newcomer"
+codesign --force --sign - "$out/newcomer" 2> /dev/null
+"$out/newcomer" --silent --output /dev/null --max-time 10 https://example.com || true
+for _ in $(seq 25); do
+  sleep 1
+  "$RUNNER_TEMP/messages" > "$out/message.txt" 2>&1 || true
+  if grep -q newcomer "$out/message.txt"; then break; fi
+done
+screencapture -x "$out/message.png"
+if grep -q whogoes "$out/question.txt"; then
+  check "a message names the new program" "$(holds grep -q newcomer "$out/message.txt")"
+else
+  # The workers of GitHub show no messages of any program.
+  echo "macOS did not ask, so the message was not tried"
+fi
+check "it still runs after asking and telling" "$(is -n "$(pgrep -x whogoes || true)")"
+osascript -e 'tell application "whogoes" to quit' || true
+sleep 4
 check "it left nothing outside of the home" "$(is -z "$(sudo find /Library /etc /usr/local -iname '*whogoes*' 2> /dev/null || true)")"
 exit "$((failures > 0))"

@@ -106,6 +106,30 @@ enum Made {
       path: "whogoes-\(UUID().uuidString)/history.sqlite")
   }
 
+  /// Owners that do not exist, for the addresses that are set aside for examples.
+  static func owners() throws -> Owners {
+    let names =
+      "\t\nNL\tVoorbeeld Networks B.V.\nUS\tExample Works, Inc.\nDE\tBeispiel Hosting GmbH"
+    let networks: [(String, UInt8)] = [
+      ("0.0.0.0", 0), ("192.0.2.0", 1), ("192.0.3.0", 0), ("198.51.100.0", 2), ("198.51.101.0", 0),
+      ("203.0.113.0", 3), ("203.0.114.0", 0),
+    ]
+    func number(_ value: UInt64) -> [UInt8] {
+      value < 128 ? [UInt8(value)] : [UInt8(value & 127) | 128] + number(value >> 7)
+    }
+    var (starts, before) = ([UInt8](), UInt64(0))
+    for (text, _) in networks {
+      let start = (Address(text)?.high ?? 0) >> 40
+      starts += number((start - before) << 1)
+      before = start
+    }
+    let text = Array(names.utf8)
+    let head = Array("whogoes owners 1 2026-12-27\n".utf8) + number(UInt64(text.count)) + text
+    let table = [UInt8(networks.count)] + number(UInt64(starts.count)) + starts
+    let places = [UInt8(networks.count), UInt8(networks.count)] + networks.map(\.1)
+    return try Owners(head + table + places + [0, 0, 0, 0])
+  }
+
   /// A monitor that has seen `entries`, with the sockets of the last minute still open.
   @MainActor
   static func monitor(_ entries: [Entry] = day, sight: Sight = .everything) async throws -> Monitor
@@ -118,11 +142,14 @@ enum Made {
     let monitor = Monitor(
       watching: Script([
         Watched(sight: .starting), Watched(entries: entries, open: open, sight: sight),
-      ]), history: try History(file: file()), calendar: calendar)
+      ]), history: try History(file: file(), owners: try owners()), calendar: calendar)
+    monitor.lookUp = { $0 == Address("203.0.113.25") ? "mail.voorbeeld.example" : nil }
     await monitor.tick(at: noon - 2)
     monitor.show(.panel)
     monitor.show(.window)
     await monitor.tick(at: noon)
+    await monitor.naming?.value
+    await monitor.load(at: noon)
     return monitor
   }
 }

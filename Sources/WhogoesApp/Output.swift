@@ -74,6 +74,10 @@ struct PeerRecord: Encodable {
   let signer: String?
   let via: String?
   let address: String?
+  let owner: String?
+  let country: String?
+  /// Looked up from the address, when the user wanted that.
+  let addressName: String?
   let port: UInt16
   let transport: String
   let incoming: Bool
@@ -91,6 +95,9 @@ struct PeerRecord: Encodable {
     signer = program?.signer.text
     via = row.via
     address = row.peer.address?.description
+    owner = row.owner
+    country = row.country
+    addressName = row.host
     port = row.peer.port
     transport = row.peer.transport.rawValue
     incoming = row.isIncoming
@@ -105,6 +112,8 @@ struct PeerRecord: Encodable {
 
 struct ContactRecord: Encodable {
   let time: Date
+  /// How many there were to the same peer in this second.
+  let connections: Int
   let program: String
   let id: String
   let path: String?
@@ -117,6 +126,7 @@ struct ContactRecord: Encodable {
 
   init(_ entry: Entry) {
     time = entry.first
+    connections = entry.connections
     program = entry.program.name
     id = entry.program.id
     path = entry.program.path

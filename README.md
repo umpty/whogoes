@@ -54,21 +54,37 @@ whogoes watch
 
 ### What it sees and what it does not
 
-- It does not block anything yet. It shows.
+- It shows. It blocks nothing and asks nothing.
 - Connections of your own programs are seen at once and counted to the last byte, also when they last a moment.
 - Programs of the system and of other users are looked at with `nettop`, a part of macOS: every five seconds while whogoes is open, every ten seconds otherwise. A connection of theirs that is shorter can be missed, and what it carried after the last look is not counted.
-- Addresses, not names. macOS does not tell which name a program asked for.
+- Addresses, not names. macOS keeps the name that a program asked for and tells it only to its own programs. Beside each address stands its owner and the country where that is registered, from a table in the application. The machine can stand somewhere else.
 - A program that sends to many addresses from one socket, as DNS does, is shown with an unknown address.
 - An amount that macOS does not tell is shown as unknown, not as zero.
+- Tried on macOS 15.8, 26.7, 27.0 and 27.3.
+
+Three parts of macOS that it uses are not documented by Apple, so a new version can take them away. whogoes goes on without each of them, and gets less exact:
+
+| Part | Without it |
+|---|---|
+| The framework NetworkStatistics | Your own programs are looked at every few seconds as well, like those of the system |
+| The call that names who is responsible for a process | Via names the process that started it, which can be another one than the application |
+| The call that tells who signed a running process | Only the file is checked. When it is gone, the signature is unknown |
+
+Also good to know:
+
 - Amounts are what whogoes counted while it ran. What stays inside this Mac is left out.
 - A program that belongs to an application counts as that application, unless somebody else signed it. A script counts as itself, when its file can be found.
 - The speed is the mean of the last five seconds. The window shows the last 2,000 connections and says how many there are. A search and the command find all of them.
 
 ## Configuration
 
-Settings has: open at login, the speed in the menu bar, how long the history is kept (30 days, 90 days or a year), and a button that deletes it.
+Settings has: open at login, the speed in the menu bar, messages about new programs, names of addresses, how long the history is kept (30 days, 90 days or a year), and a button that deletes it.
 
-The history lies in `~/Library/Application Support/Whogoes`, readable by you only. Time Machine leaves it out. whogoes itself never opens a connection.
+Tell About New Programs shows a message of macOS when a program connects to the internet for the first time. In the first day everything is new, so nothing is told. Several at once make one message. When something else takes the place of a program that was signed by a known developer, that is told at once.
+
+The history lies in `~/Library/Application Support/Whogoes`, readable by you only. Time Machine leaves it out.
+
+whogoes itself opens no connection, with one exception that is off until you switch it on: Look Up Names of Addresses asks the resolver of your Mac for the name of each address on the internet while the window is open. Your resolver then sees these questions. A name that was found this way has a magnifying glass. It says what the owner of the address wrote down, which is often not the name that the program asked for. Switched off again, the names are deleted.
 
 ## Development
 
@@ -81,4 +97,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The table of owners in `data` comes from [iptoasn.com](https://iptoasn.com), which put it in the public domain under the [PDDL](https://opendatacommons.org/licenses/pddl/1-0/).

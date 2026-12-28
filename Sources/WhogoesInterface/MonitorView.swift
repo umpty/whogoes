@@ -64,24 +64,6 @@ package struct PeerList: View {
   private let monitor: Monitor
   private let actions: Actions
   private let words: Words
-  @State private var order = [KeyPathComparator(\PeerRow.order, order: .reverse)]
-  @State private var chosen: Set<Int64> = []
-  @State private var steady = Steady()
-
-  /// Holds the rows in their order while the pointer is on them. A class, because it is no reason to draw again.
-  private final class Steady {
-    var order = SteadyOrder<Int64>()
-    var isHeld = false
-    var sorting: [KeyPathComparator<PeerRow>] = []
-
-    func arrange(_ rows: [PeerRow], by sorting: [KeyPathComparator<PeerRow>]) -> [PeerRow] {
-      // A click on a head is a wish for another order, also under the pointer.
-      let isHeld = isHeld && sorting == self.sorting
-      self.sorting = sorting
-      return order.arrange(rows.sorted(using: sorting), isHeld: isHeld)
-    }
-  }
-
   package init(monitor: Monitor, actions: Actions, words: Words) {
     self.monitor = monitor
     self.actions = actions
@@ -94,12 +76,16 @@ package struct PeerList: View {
         header(program)
         Divider()
       }
-      if monitor.peers.isEmpty {
+      if !monitor.hasLoaded {
+        Color.clear
+      } else if monitor.peers.isEmpty {
         ContentUnavailableView(
           monitor.search.isEmpty ? "No Connections" : "No Results",
           systemImage: monitor.search.isEmpty ? "network" : "magnifyingglass")
       } else {
-        table
+        PeerTable(
+          rows: monitor.peers, showsProgram: monitor.selection == nil, words: words,
+          copy: actions.copy)
         if monitor.peerCount > monitor.peers.count {
           Divider()
           Text("Last \(monitor.peers.count) of \(monitor.peerCount)")
@@ -160,67 +146,4 @@ package struct PeerList: View {
   private func fact(_ name: String) -> some View {
     Text(name).font(.callout).foregroundStyle(.secondary)
   }
-
-  private var table: some View {
-    Table(steady.arrange(monitor.peers, by: order), selection: $chosen, sortOrder: $order) {
-      TableColumn("Address", value: \.address) { row in
-        Text(row.words).foregroundStyle(row.peer.peer.address == nil ? .secondary : .primary)
-          .lineLimit(1).truncationMode(.middle).help(row.words)
-      }
-      .width(min: 112, ideal: 168)
-      TableColumn(
-        monitor.selection == nil ? "Program" : "Via",
-        value: monitor.selection == nil ? \.program : \.via
-      ) { row in
-        Text(monitor.selection == nil ? row.program : row.via).lineLimit(1)
-      }
-      .width(min: 72, ideal: 136)
-      TableColumn("Port", value: \.port) { row in
-        HStack(spacing: Theme.Space.tiny) {
-          Text(Words.port(row.peer.peer)).font(Theme.figures).lineLimit(1)
-          if row.peer.isIncoming {
-            Image(systemName: "arrow.down.left").foregroundStyle(.secondary).help("Incoming")
-              .accessibilityLabel("Incoming")
-          }
-        }
-      }
-      .width(min: 72, ideal: 88)
-      TableColumn("Received", value: \.received) { row in
-        figure(words.amount(row.peer.total, \.received))
-      }
-      .width(min: Theme.Size.amount, ideal: 76)
-      .alignment(.trailing)
-      TableColumn("Sent", value: \.sent) { row in
-        figure(words.amount(row.peer.total, \.sent))
-      }
-      .width(min: Theme.Size.amount, ideal: 76)
-      .alignment(.trailing)
-      TableColumn("Last Seen", value: \.order) { row in
-        figure(row.open > 0 ? "Now" : words.time(row.peer.last))
-      }
-      .width(min: Theme.Size.amount, ideal: 104)
-      .alignment(.trailing)
-      TableColumn("First Seen", value: \.peer.first) { row in
-        figure(words.time(row.peer.first))
-      }
-      .width(min: Theme.Size.amount, ideal: 104)
-      .alignment(.trailing)
-    }
-    .contextMenu(forSelectionType: Int64.self) { rows in
-      Button("Copy Address") { copy(rows) }.disabled(rows.isEmpty)
-    }
-    .onHover { steady.isHeld = $0 }
-    .onCopyCommand { [NSItemProvider(object: text(chosen) as NSString)] }
-  }
-
-  private func figure(_ text: String) -> some View {
-    Text(text).font(Theme.figures).lineLimit(1)
-  }
-
-  private func text(_ rows: Set<Int64>) -> String {
-    monitor.peers.sorted(using: order).filter { rows.contains($0.id) }
-      .compactMap { $0.peer.peer.address?.description }.joined(separator: "\n")
-  }
-
-  private func copy(_ rows: Set<Int64>) { actions.copy(text(rows)) }
 }

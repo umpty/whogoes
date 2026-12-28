@@ -64,6 +64,66 @@ struct HistoryTests {
     #expect(try await history.peerCount(search: "113.4") == 1)
   }
 
+  private func owners() throws -> Owners {
+    // One owner for the whole of IPv4.
+    let text = Array("whogoes owners 1 2026-12-27\n".utf8)
+    let names = Array("NL\tVoorbeeld Works".utf8)
+    return try Owners(
+      text + [UInt8(names.count)] + names + [1, 1, 0, 1, 1, 0] + [0, 0, 0, 0])
+  }
+
+  @Test func tells_the_owner_of_an_address_and_finds_it() async throws {
+    let history = try History(file: file, owners: try owners())
+    try await history.record([
+      entry("Letters", "203.0.113.5", 1), entry("Letters", "192.168.1.5", 1),
+    ])
+    let peers = try await history.peers(search: "voorbeeld")
+    #expect(peers.map(\.owner) == ["Voorbeeld Works"])
+    #expect(peers.map(\.country) == ["NL"])
+    #expect(peers.map(\.peer.address?.description) == ["203.0.113.5"])
+  }
+
+  @Test func a_name_that_was_looked_up_stays_until_it_is_not_wanted() async throws {
+    let history = try History(file: file)
+    try await history.record([
+      entry("Letters", "203.0.113.5", 1), entry("Letters", "203.0.113.6", 1),
+      entry("Letters", "192.168.1.5", 1),
+    ])
+    let open = try await history.addressesWithoutHost(since: noon - 60, limit: 9)
+    #expect(Set(open.map(\.description)) == ["203.0.113.5", "203.0.113.6"])
+    try await history.setHost("mail.example.com", of: open[0])
+    try await history.setHost("", of: open[1])
+    #expect(try await history.addressesWithoutHost(since: noon - 60, limit: 9).isEmpty)
+    let named = try await history.peers(search: "mail.example")
+    #expect(named.map(\.host) == ["mail.example.com"])
+    #expect(try await history.peers().compactMap(\.host).count == 1)
+    // Another program that talks to the same address gets the name without a question.
+    try await history.record([entry("Maps", open[0].description, 1)])
+    #expect(try await history.peers(search: "maps").map(\.host) == ["mail.example.com"])
+    try await history.removeHosts()
+    #expect(try await history.peers().compactMap(\.host).isEmpty)
+  }
+
+  /// A step that looks at every row once made each new connection slower than the one before.
+  @Test func recording_does_not_get_slower_with_a_long_history() async throws {
+    let history = try History(file: file)
+    let clock = ContinuousClock()
+    func record(_ block: UInt32) async throws -> Duration {
+      let entries = (0..<2000).map { number in
+        Entry(
+          program: program("Letters"),
+          peer: Peer(
+            address: Address(v4: 0x0b00_0000 + block * 2000 + number), port: 443, transport: .tcp),
+          connections: 1, amount: Amount(received: 1, sent: 1), first: noon, last: noon)
+      }
+      return try await clock.measure { try await history.record(entries) }
+    }
+    let first = try await [record(0), record(1), record(2)].min() ?? .zero
+    for block in 3..<20 { _ = try await record(UInt32(block)) }
+    let last = try await [record(20), record(21), record(22)].min() ?? .zero
+    #expect(last < first * 4)
+  }
+
   @Test func finds_programs_addresses_and_ports() async throws {
     let history = try History(file: file)
     try await history.record([
@@ -159,7 +219,7 @@ struct HistoryTests {
     #expect(programs.first?.total.amount.received == 2)
   }
 
-  @Test func a_history_of_version_1_is_taken_over() async throws {
+  @Test(arguments: [1, 2]) func an_older_history_is_taken_over(_ version: Int) async throws {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/sqlite3")
@@ -186,12 +246,14 @@ struct HistoryTests {
       INSERT INTO peer VALUES (2, 2, '203.0.113.6', 443, 'tcp', 'internet', NULL, NULL, 0,
         1799990000, 1799990000);
       INSERT INTO usage VALUES (1, 1799990000, 1, 70, 7, 0), (2, 1799990000, 1, 9, 9, 0);
-      PRAGMA user_version = 1;
+      \(version == 2 ? "ALTER TABLE program ADD COLUMN former TEXT; UPDATE program SET signer = 'unknown' WHERE id = 1; UPDATE program SET signer = 'developer:FGHIJ67890' WHERE id = 2;" : "")
+      PRAGMA user_version = \(version);
       """,
     ]
     try process.run()
     process.waitUntilExit()
-    let history = try History(file: file)
+    let history = try History(file: file, owners: try owners())
+    #expect(Set(try await history.peers().map(\.owner)) == ["Voorbeeld Works"])
     let before = try await history.programs()
     #expect(before.map(\.program.signer) == [.unknown, .developer(team: "FGHIJ67890", name: nil)])
     try await history.record([signed(.store(team: "ABCDE12345"))])

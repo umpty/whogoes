@@ -11,7 +11,7 @@ struct Command: AsyncParsableCommand {
     commandName: "whogoes",
     abstract: "Shows which programs on your Mac connect to where",
     discussion: """
-      Without a command it starts the application.
+      The application is started without a command.
 
       Example: whogoes connections --since 7d --search 443
 
@@ -20,6 +20,11 @@ struct Command: AsyncParsableCommand {
     version: "0.1.0",
     subcommands: [Programs.self, Connections.self, Watch.self]
   )
+
+  static func refuse(_ reason: String) -> Never {
+    _ = try? FileDescriptor.standardError.writeAll("whogoes: \(reason)\n\(helpMessage())\n".utf8)
+    exit(withError: ExitCode(2))
+  }
 
   static func start() async {
     do {
@@ -117,14 +122,15 @@ struct Connections: AsyncParsableCommand {
       return
     }
     try Output.table(
-      ["PROGRAM", "ADDRESS", "PORT", "RECEIVED", "SENT", "FIRST SEEN", "LAST SEEN"],
+      ["PROGRAM", "ADDRESS", "OWNER", "PORT", "RECEIVED", "SENT", "FIRST SEEN", "LAST SEEN"],
       rows.map { row in
         [
-          programs[row.program]?.name ?? row.program, Words.address(row.peer), Words.port(row.peer),
+          programs[row.program]?.name ?? row.program, Words.address(row.peer),
+          row.owner ?? "", Words.port(row.peer),
           Output.words.amount(row.total, \.received), Output.words.amount(row.total, \.sent),
           Output.words.time(row.first), Output.words.time(row.last),
         ]
-      }, right: [3, 4])
+      }, right: [4, 5])
   }
 }
 
@@ -152,8 +158,9 @@ struct Watch: AsyncParsableCommand {
         } else {
           let via = entry.via.map { " via \($0)" } ?? ""
           let direction = entry.isIncoming ? "from" : "to"
+          let times = entry.connections > 1 ? "  \(entry.connections) times" : ""
           try Output.write(
-            "\(Output.words.time(entry.first))  \(entry.program.name)\(via)  \(direction) \(Words.address(entry.peer)) \(Words.port(entry.peer))"
+            "\(Output.words.time(entry.first))  \(entry.program.name)\(via)  \(direction) \(Words.address(entry.peer)) \(Words.port(entry.peer))\(times)"
           )
         }
       }

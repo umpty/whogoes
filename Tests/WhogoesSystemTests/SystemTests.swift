@@ -156,17 +156,68 @@ struct SystemTests {
     #expect(Resolver.application(of: "/usr/bin/curl") == nil)
   }
 
-  @Test func the_watcher_sees_something_of_this_mac() async throws {
-    let watcher = Watcher()
+  /// Any of the undocumented parts can be gone in the next macOS. The rest has to go on, and to see all programs.
+  @Test(arguments: [
+    Undocumented(), Undocumented(statistics: false), Undocumented(responsible: false),
+    Undocumented(signer: false),
+    Undocumented(statistics: false, responsible: false, signer: false),
+  ])
+  func the_watcher_sees_this_mac_with_and_without_undocumented_parts(_ parts: Undocumented)
+    async throws
+  {
+    let watcher = Watcher(using: parts)
     await watcher.start()
+    let start = Date()
     let began = ContinuousClock.now
-    var sight = Sight.starting
-    while sight == .starting, ContinuousClock.now - began < .seconds(60) {
-      sight = await watcher.take(at: Date()).sight
+    var watched = await watcher.take(at: start)
+    var step = 0.0
+    while watched.sight != .everything || watched.open.isEmpty,
+      ContinuousClock.now - began < .seconds(60)
+    {
       try await Task.sleep(for: .milliseconds(200))
+      step += 0.2
+      watched = await watcher.take(at: start + step)
     }
     await watcher.stop()
-    #expect(sight == .everything)
+    #expect(watched.sight == .everything)
+    #expect(!watched.open.isEmpty)
+  }
+
+  @Test func a_process_is_known_without_the_undocumented_calls() throws {
+    let process = Process()
+    process.executableURL = URL(filePath: "/bin/cat")
+    process.standardInput = Pipe()
+    try process.run()
+    defer { kill(process.processIdentifier, SIGKILL) }
+    let none = Undocumented(statistics: false, responsible: false, signer: false)
+    var origin = Processes.origin(of: process.processIdentifier, using: none)
+    while origin.path != "/bin/cat" {
+      origin = Processes.origin(of: process.processIdentifier, using: none)
+    }
+    #expect(origin.kernel == .unknown)
+    // The parent, which is this test.
+    #expect(origin.starter == Processes.path(of: ProcessInfo.processInfo.processIdentifier))
+    var seen = socket("cat", path: nil, process: process.processIdentifier)
+    seen.origin = origin
+    #expect(Resolver(using: none).find(seen).program.signer == .apple)
+    #expect(Processes.origin(of: process.processIdentifier).kernel == .apple)
+  }
+
+  /// Each look starts a program and reads its pipe. Files that stay open would add up for as long as whogoes runs.
+  @Test func looking_again_and_again_leaves_no_file_open() async throws {
+    func open() -> Int { (0..<4096).count { fcntl($0, F_GETFD) != -1 } }
+    let watcher = Watcher()
+    await watcher.start()
+    let start = Date()
+    var counts: [Int] = []
+    for round in 1...12 {
+      // The clock that the watcher is told runs ahead, so every call is a new look.
+      _ = await watcher.take(at: start + Double(round) * 6)
+      try await Task.sleep(for: .milliseconds(700))
+      counts.append(open())
+    }
+    await watcher.stop()
+    #expect((counts.last ?? 0) - (counts.first ?? 0) <= 3, "\(counts)")
   }
 
   @Test func our_own_process_can_be_looked_up() {

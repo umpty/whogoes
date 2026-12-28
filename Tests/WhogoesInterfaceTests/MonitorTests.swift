@@ -15,7 +15,7 @@ struct MonitorTests {
     #expect(monitor.programs.first?.program.name == "Tidemark Browser")
     #expect(monitor.peers.count == Made.day.count)
     let open = monitor.peers.filter { $0.open > 0 }.map(\.words)
-    #expect(open.contains("203.0.113.25"))
+    #expect(open.contains("mail.voorbeeld.example"))
     #expect(!open.contains("203.0.113.26"))
     #expect(monitor.rate.received > 0)
   }
@@ -32,6 +32,8 @@ struct MonitorTests {
     let monitor = try await Made.monitor()
     monitor.selection = Made.program("Letterbox").id
     monitor.search = "songbird"
+    await monitor.load(at: Made.noon)
+    // Giving up the choice is a new wish, which is loaded next.
     await monitor.load(at: Made.noon)
     #expect(monitor.selection == nil)
     #expect(monitor.peers.map(\.program) == ["Songbird Station"])
@@ -94,6 +96,60 @@ struct MonitorTests {
     #expect(monitor.programs.isEmpty)
   }
 
+  @Test func two_ticks_at_once_write_everything_once() async throws {
+    let entry = Made.entry(Made.program("Letterbox"), "203.0.113.1", 100, 0)
+    let history = try History(file: Made.file())
+    let monitor = Monitor(
+      watching: Script([watched([entry]), watched([])]), history: history, calendar: Made.calendar)
+    monitor.show(.window)
+    async let first: Void = monitor.tick(at: Made.noon)
+    async let second: Void = monitor.tick(at: Made.noon + 1)
+    _ = await (first, second)
+    #expect(try await history.programs().map(\.total.amount.received) == [100])
+  }
+
+  @Test(.timeLimit(.minutes(1))) func a_resolver_that_does_not_answer_holds_nothing_up()
+    async throws
+  {
+    let program = Made.program("Letterbox")
+    let monitor = Monitor(
+      watching: Script([
+        watched([Made.entry(program, "203.0.113.1", 5, 0)]),
+        watched([Made.entry(program, "203.0.113.1", 7, 0)]),
+      ]), history: try History(file: Made.file()), calendar: Made.calendar)
+    monitor.lookUp = { _ in
+      try? await Task.sleep(for: .seconds(3600))
+      return nil
+    }
+    monitor.show(.window)
+    await monitor.tick(at: Made.noon)
+    await monitor.tick(at: Made.noon + 1)
+    await monitor.load(at: Made.noon + 1)
+    #expect(monitor.peers.map(\.received) == [12])
+    monitor.naming?.cancel()
+  }
+
+  @Test func the_answer_to_an_older_wish_is_not_shown() async throws {
+    let monitor = try await Made.monitor()
+    monitor.hide(.panel)
+    monitor.search = "letterbox"
+    await monitor.load(at: Made.noon)
+    for _ in 0..<20 {
+      monitor.search = ""
+      async let old: Void = monitor.load(at: Made.noon)
+      await Task.yield()
+      monitor.search = "letterbox"
+      await old
+      #expect(monitor.programs.map(\.program.name) == ["Letterbox"])
+    }
+  }
+
+  @Test func a_slow_history_never_stops_the_window() {
+    #expect(Monitor.pause(after: .milliseconds(1), least: .seconds(1.5)) == .seconds(1.5))
+    #expect(Monitor.pause(after: .milliseconds(100), least: .seconds(1.5)) == .seconds(4))
+    #expect(Monitor.pause(after: .seconds(2), least: .seconds(1.5)) == .seconds(10))
+  }
+
   /// An alarm that was called off once woke the loop, which called off the next one, and so on without a rest.
   @Test func rests_between_two_looks() async throws {
     let script = Script([])
@@ -132,6 +188,27 @@ struct MonitorTests {
     #expect(await script.stops == 1)
   }
 
+  @Test func names_are_only_asked_for_when_the_user_wants_them() async throws {
+    let monitor = Monitor(
+      watching: Script([
+        watched([Made.entry(Made.program("Letterbox"), "203.0.113.1", 5, 5)]), watched([]),
+        watched([]),
+      ]), history: try History(file: Made.file()), calendar: Made.calendar)
+    monitor.show(.window)
+    await monitor.tick(at: Made.noon)
+    #expect(monitor.peers.map(\.words) == ["203.0.113.1"])
+    monitor.lookUp = { _ in "mail.example.com" }
+    await monitor.tick(at: Made.noon + 1)
+    await monitor.naming?.value
+    await monitor.load(at: Made.noon + 1)
+    #expect(monitor.peers.map(\.words) == ["mail.example.com"])
+    #expect(Words.whole(monitor.peers[0].peer).contains("203.0.113.1"))
+    monitor.lookUp = nil
+    await monitor.forgetNames()
+    await monitor.load(at: Made.noon + 2)
+    #expect(monitor.peers.map(\.words) == ["203.0.113.1"])
+  }
+
   @Test func preferences_stay() throws {
     let name = "whogoes-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: name))
@@ -139,6 +216,7 @@ struct MonitorTests {
     let login = FakeLogin()
     let preferences = Preferences(defaults: defaults, login: login)
     #expect(preferences.keeping == .quarter)
+    #expect(!preferences.looksUpNames)
     preferences.keeping = .year
     preferences.showsRates = true
     preferences.setOpensAtLogin(true)
@@ -158,7 +236,7 @@ struct MonitorTests {
     #expect(words.amount(nothing, \.received) == "Unknown")
     #expect(words.amount(Total(amount: .zero, isPartial: false), \.sent) == "0 bytes")
     let part = Total(amount: Amount(received: 2000, sent: 0), isPartial: true)
-    #expect(words.amount(part, \.received) == "\u{2265} 2 kB")
+    #expect(words.amount(part, \.received) == "\u{2265} 2 KB")
     #expect(words.time(Made.noon - 60) == "11:59\u{202f}AM")
     #expect(words.time(Made.noon - 86400) == "Jan 14, 12:00\u{202f}PM")
     #expect(words.time(Made.noon - 40 * 86400) == "Dec 6, 2026, 12:00\u{202f}PM")

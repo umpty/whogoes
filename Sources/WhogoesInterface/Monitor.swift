@@ -33,6 +33,7 @@ package struct PeerRow: Identifiable, Hashable, Sendable {
   package var address: Address { peer.peer.address ?? Address(v4: 0) }
   package var port: UInt16 { peer.peer.port }
   package var via: String { peer.via ?? "" }
+  package var owner: String { peer.owner ?? "" }
 }
 
 /// Owns what is known and what of it is shown.
@@ -98,6 +99,12 @@ package final class Monitor {
   @ObservationIgnored private var loading: Task<Void, Never>?
   @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
   @ObservationIgnored package var keeps: () -> Keeping = { .quarter }
+  /// Finds the name of an address, or nothing when it has none. Missing as long as the user did not ask for names.
+  @ObservationIgnored package var lookUp: (@Sendable (Address) async -> String?)?
+  private static let mostLookUps = 8
+  @ObservationIgnored package private(set) var naming: Task<Void, Never>?
+  /// Grows with each wish for another list, so that an answer to an older wish is not shown.
+  @ObservationIgnored private var wish = 0
 
   package init(
     watching: any Watching, history: History, calendar: Calendar = .autoupdatingCurrent,
@@ -143,9 +150,12 @@ package final class Monitor {
     let isDue = lastWrite.map { now.timeIntervalSince($0) >= Self.writeInterval } ?? true
     guard !places.isEmpty || isDue else { return }
     lastWrite = now
+    // Taken away before the write, so that another tick in the meantime, as when quitting, does not write them again.
+    let batch = waiting
+    waiting = []
     do {
-      try await history.record(waiting)
-      waiting = []
+      let news = try await history.record(batch)
+      await tell(news, about: batch, at: now)
       if lastRemoval.map({ now.timeIntervalSince($0) > 3600 }) ?? true {
         try await history.remove(before: now - Double(keeps().rawValue) * 86400)
         lastRemoval = now
@@ -153,43 +163,86 @@ package final class Monitor {
       if problem != nil { problem = nil }
     } catch {
       problem = "History not saved"
+      waiting = batch + waiting
       if waiting.count > 10_000 { waiting.removeFirst(waiting.count - 10_000) }
+    }
+    if places.contains(.window), let lookUp, naming == nil {
+      // Beside the watching, because a resolver that does not answer takes half a minute.
+      naming = Task {
+        await addNames(with: lookUp, at: now)
+        naming = nil
+      }
     }
     guard !places.isEmpty, nextLoad.map({ ContinuousClock.now >= $0 }) ?? true else { return }
     let began = ContinuousClock.now
     await load(at: now)
-    // A long history takes longer to read, and is then read less often.
-    let took = began.duration(to: .now)
-    nextLoad = took > .milliseconds(20) ? .now + took * Self.rest : nil
+    // A table takes more to draw than the panel, so the window follows every second look.
+    let least = places.contains(.window) ? shown * 3 / 2 : .zero
+    nextLoad = .now + Self.pause(after: began.duration(to: .now), least: least)
+  }
+
+  /// A long history takes longer to read, and is then read less often. But a busy Mac is when somebody looks, so the
+  /// window never stands still for long.
+  package static func pause(after took: Duration, least: Duration) -> Duration {
+    max(min(took * rest, .seconds(10)), least)
+  }
+
+  /// A few at a time, and only while somebody looks.
+  private func addNames(with lookUp: @escaping @Sendable (Address) async -> String?, at now: Date)
+    async
+  {
+    guard
+      let addresses = try? await history.addressesWithoutHost(
+        since: now - 86400, limit: Self.mostLookUps), !addresses.isEmpty
+    else { return }
+    await withTaskGroup(of: (Address, String?).self) { group in
+      for address in addresses { group.addTask { (address, await lookUp(address)) } }
+      for await (address, name) in group where self.lookUp != nil {
+        try? await history.setHost(name ?? "", of: address)
+      }
+    }
+  }
+
+  package func forgetNames() async { try? await history.removeHosts() }
+
+  /// Gets what is worth a message, when the user wants messages.
+  @ObservationIgnored package var notify: ((Notice) -> Void)?
+
+  private func tell(_ news: News, about entries: [Entry], at now: Date) async {
+    guard let notify, !news.programs.isEmpty else { return }
+    let began = (try? await history.began()) ?? nil
+    if let notice = Notice(news, entries: entries, began: began, now: now) { notify(notice) }
   }
 
   private func reload() {
+    wish += 1
     loading?.cancel()
     loading = Task { await load(at: Date()) }
   }
 
   package func load(at now: Date) async {
+    let wish = wish
     let start = span.start(at: now, in: calendar)
     do {
       if places.contains(.panel) {
         latestRecent = try await history.programs(since: Span.today.start(at: now, in: calendar))
         arrange()
-        hasLoaded = true
       }
       guard places.contains(.window) else { return }
       var programs = try await history.programs(since: start, search: search)
-      var peers = try await history.peers(
+      let peers = try await history.peers(
         of: selection, since: start, search: search, limit: Self.mostPeers)
-      if Task.isCancelled { return }
       // A choice that a search or a span leaves nothing of would show an empty window beside a full list.
-      if let chosen = selection, !programs.contains(where: { $0.id == chosen }) {
+      if wish == self.wish, let chosen = selection, !programs.contains(where: { $0.id == chosen }) {
+        // This is a wish as well, and what is loaded now is thrown away for it.
         selection = nil
-        peers = try await history.peers(since: start, search: search, limit: Self.mostPeers)
+        return
       }
       let count =
         peers.count < Self.mostPeers
         ? peers.count
         : try await history.peerCount(of: selection, since: start, search: search)
+      guard wish == self.wish else { return }
       if peerCount != count { peerCount = count }
       programs.sort { first, second in
         first.total.amount.total != second.total.amount.total
@@ -202,7 +255,7 @@ package final class Monitor {
         PeerRow(
           peer: peer, program: names[peer.program] ?? "",
           open: open[.init(program: peer.program, peer: peer.peer)] ?? 0,
-          words: Words.address(peer.peer))
+          words: peer.host ?? Words.address(peer.peer))
       }
       // Only what changed is told, or every view would be drawn again each second.
       if self.peers != rows { self.peers = rows }
@@ -232,10 +285,13 @@ package final class Monitor {
     }
   }
 
+  /// Chooses a program and everything that would hide it is taken back.
+  package func show(program: Program.ID?) {
+    span = .today
+    search = ""
+    selection = program
+  }
+
   package var title: String { chosen?.program.name ?? "All Programs" }
   package var chosen: ProgramTotal? { programs.first { $0.id == selection } }
-
-  package func isOpen(_ program: Program.ID) -> Bool {
-    open.keys.contains { $0.program == program }
-  }
 }

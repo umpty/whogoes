@@ -48,6 +48,8 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     popover.contentViewController = NSHostingController(
       rootView: PanelView(monitor: monitor, actions: actions))
     showRate()
+    followNames()
+    followNotices()
     running = Task { await monitor.run() }
   }
 
@@ -70,11 +72,11 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
   /// A history that cannot be read is put aside, never deleted.
   private func openHistory() -> History? {
     do {
-      return try History(file: History.file)
+      return try History(file: History.file, owners: Self.owners())
     } catch let error as StorageError where error.isDamaged {
       do {
         try DamagedHistory.putAside(History.file, at: Date())
-        return try History(file: History.file)
+        return try History(file: History.file, owners: Self.owners())
       } catch {
         tell("The history cannot be read", "\(error)")
       }
@@ -82,6 +84,53 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
       tell("The history cannot be opened", "\(error)")
     }
     return nil
+  }
+
+  /// Without the table everything works, and nobody is named as the owner of an address.
+  private static func owners() -> Owners? {
+    guard let file = Bundle.main.url(forResource: "owners", withExtension: "xz"),
+      let data = try? Data(contentsOf: file)
+    else { return nil }
+    return try? Owners(packed: data)
+  }
+
+  private let messages = Messages()
+
+  /// macOS is only asked for the permission when the user wants messages.
+  private func followNotices() {
+    guard let monitor else { return }
+    messages.open = { [weak self] program in
+      self?.monitor?.show(program: program)
+      self?.openWindow()
+    }
+    withObservationTracking {
+      guard preferences.tellsAboutNew else {
+        monitor.notify = nil
+        preferences.messageProblem = nil
+        return
+      }
+      monitor.notify = { [messages] notice in
+        messages.send(title: notice.title, text: notice.text, program: notice.program)
+      }
+      Task {
+        let isAllowed = await messages.ask()
+        preferences.messageProblem = isAllowed ? nil : "Not allowed by macOS"
+      }
+    } onChange: { [weak self] in
+      Task { @MainActor in self?.followNotices() }
+    }
+  }
+
+  /// Names are only asked for as long as the user wants them, and are forgotten when he does not any more.
+  private func followNames() {
+    guard let monitor else { return }
+    withObservationTracking {
+      let wants = preferences.looksUpNames
+      if !wants, monitor.lookUp != nil { Task { await monitor.forgetNames() } }
+      monitor.lookUp = wants ? { @Sendable in await NameLookup.name(of: $0) } : nil
+    } onChange: { [weak self] in
+      Task { @MainActor in self?.followNames() }
+    }
   }
 
   private func tell(_ text: String, _ reason: String) {
@@ -134,7 +183,10 @@ final class ApplicationDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
       NSApp.activate()
       popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
       // SAFETY: the window is asked for and used in the same turn, while the popover holds it.
-      unsafe popover.contentViewController?.view.window?.makeKey()
+      let panel = unsafe popover.contentViewController?.view.window
+      panel?.makeKey()
+      // Tab still reaches every button, but none of them looks chosen from the start.
+      panel?.makeFirstResponder(nil)
     }
   }
 

@@ -33,8 +33,10 @@ private actor Crowd: Watching {
   }
 }
 
-/// Runs for the minutes in `WHOGOES_SOAK` and measures this process. Takes too long for every change.
+/// Runs for the minutes in `WHOGOES_SOAK` and measures this process, so never two at the same time. Takes too long for
+/// every change.
 @MainActor
+@Suite(.serialized)
 struct SoakTests {
   nonisolated private static let minutes = ProcessInfo.processInfo.environment["WHOGOES_SOAK"]
     .flatMap(Double.init)
@@ -64,7 +66,11 @@ struct SoakTests {
     let minutes = try #require(Self.minutes)
     let folder = FileManager.default.temporaryDirectory.appending(path: "whogoes-\(UUID())")
     defer { try? FileManager.default.removeItem(at: folder) }
-    let history = try History(file: folder.appending(path: "history.sqlite"))
+    let table = URL(filePath: #filePath).deletingLastPathComponent()
+      .appending(path: "../../data/owners.xz")
+    let history = try History(
+      file: folder.appending(path: "history.sqlite"),
+      owners: Owners(packed: Data(contentsOf: table)))
     let monitor = Monitor(watching: Crowd(), history: history)
     let actions = Actions(icon: { _ in NSImage(size: NSSize(width: 20, height: 20)) })
     let window = MonitorWindow(monitor: monitor, actions: actions)
@@ -97,5 +103,26 @@ struct SoakTests {
     print("soak: \(Int(first.memory)) MB to \(Int(last.memory)) MB, \(share) percent of a core")
     #expect(last.memory - first.memory < 15)
     #expect(last.memory < 250)
+    #expect(share < 25)
+  }
+
+  /// Answers of macOS once piled up behind a slow reader, and what they were made of was never freed. That took 13 MB
+  /// a second.
+  @Test(.enabled(if: minutes != nil)) func a_watcher_that_is_asked_without_a_pause()
+    async throws
+  {
+    let watcher = Watcher()
+    await watcher.start()
+    let before = Self.use().memory
+    let began = ContinuousClock.now
+    var asked = 0
+    while began.duration(to: .now) < .seconds(15), Self.use().memory < before + 1000 {
+      _ = await watcher.take(at: Date())
+      asked += 1
+    }
+    let after = Self.use().memory
+    await watcher.stop()
+    print("flood: asked \(asked) times, \(Int(before)) MB to \(Int(after)) MB")
+    #expect(after - before < 30)
   }
 }

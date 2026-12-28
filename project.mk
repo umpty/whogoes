@@ -11,7 +11,7 @@ bundle: build notices
 	mkdir -p "$(contents)/MacOS" "$(contents)/Resources" dist
 	cp dist/bin/$(binary) "$(contents)/MacOS/$(binary)"
 	cp packaging/Info.plist "$(contents)/Info.plist"
-	cp packaging/icon.icns LICENSE NOTICES "$(contents)/Resources/"
+	cp data/owners.xz packaging/icon.icns LICENSE NOTICES "$(contents)/Resources/"
 	plutil -replace CFBundleShortVersionString -string "$(VERSION)" "$(contents)/Info.plist"
 	plutil -replace CFBundleVersion -string "$(VERSION)" "$(contents)/Info.plist"
 	plutil -lint "$(contents)/Info.plist"

@@ -21,6 +21,19 @@ final class Nettop: Sendable {
 
   /// Starts a look, unless one goes on. `tell` gets nil when it could not be read.
   func look(tell: @escaping @Sendable (NettopReader.Sample?) -> Void) -> Bool {
+    let isFree = state.withLock { state in
+      guard state.running == nil else { return false }
+      state.running = 0
+      return true
+    }
+    guard isFree else { return false }
+    // A process tells its end to the thread that started it. On one that never listens it is never let go of, and
+    // without a pool of its own the thread leaves the pipe behind.
+    Thread.detachNewThread { [self] in tell(autoreleasepool { run() }) }
+    return true
+  }
+
+  private func run() -> NettopReader.Sample? {
     let process = Process()
     process.executableURL = URL(filePath: "/usr/bin/nettop")
     process.arguments = ["-L", "1", "-n", "-x", "-c", "-J", "bytes_in,bytes_out,interface,state"]
@@ -28,38 +41,34 @@ final class Nettop: Sendable {
     process.standardInput = FileHandle.nullDevice
     process.standardOutput = pipe
     process.standardError = FileHandle.nullDevice
-    let isFree = state.withLock { state in
-      guard state.running == nil else { return false }
-      state.running = 0
-      return true
-    }
-    guard isFree else { return false }
+    let output = pipe.fileHandleForReading
+    defer { try? output.close() }
     do { try process.run() } catch {
       state.withLock { $0.running = nil }
-      tell(nil)
-      return true
+      return nil
     }
+    state.withLock { $0.running = process.processIdentifier }
+    return read(output, of: process)
+  }
+
+  private func read(_ output: FileHandle, of process: Process) -> NettopReader.Sample? {
+    // One that hangs is ended, and what it wrote is not believed.
     let number = process.processIdentifier
-    state.withLock { $0.running = number }
-    let output = pipe.fileHandleForReading
-    Thread.detachNewThread { [self] in
-      // One that hangs is ended, and what it wrote is not believed.
-      let alarm = DispatchWorkItem { if process.isRunning { kill(number, SIGKILL) } }
-      DispatchQueue.global().asyncAfter(deadline: .now() + Self.patience, execute: alarm)
-      let data = (try? output.read(upToCount: Self.most)) ?? Data()
-      process.waitUntilExit()
-      alarm.cancel()
-      let isWhole = process.terminationReason == .exit && process.terminationStatus == 0
-      let sample = state.withLock { state in
-        state.running = nil
-        for line in data.split(separator: UInt8(ascii: "\n")) where isWhole {
-          state.reader.read(String(decoding: line, as: UTF8.self))
-        }
-        return state.reader.finish()
-      }
-      tell(sample)
+    let alarm = DispatchWorkItem { [weak process] in
+      if process?.isRunning == true { kill(number, SIGKILL) }
     }
-    return true
+    DispatchQueue.global().asyncAfter(deadline: .now() + Self.patience, execute: alarm)
+    let data = (try? output.read(upToCount: Self.most)) ?? Data()
+    process.waitUntilExit()
+    alarm.cancel()
+    let isWhole = process.terminationReason == .exit && process.terminationStatus == 0
+    return state.withLock { state in
+      state.running = nil
+      for line in data.split(separator: UInt8(ascii: "\n")) where isWhole {
+        state.reader.read(String(decoding: line, as: UTF8.self))
+      }
+      return state.reader.finish()
+    }
   }
 
   func stop() {
