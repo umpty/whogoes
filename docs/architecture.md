@@ -46,7 +46,7 @@ A history of a newer version is refused and left alone. One that is damaged gets
 
 **A signer.** The file is checked in all its architectures. What the kernel found when it started the process counts when the file is gone or half replaced, as during an update. An answer that can be about such a moment is asked again after 30 seconds. When a program with a proven signer is followed by one of somebody else in the same place, the new one is marked.
 
-**What is shown.** Only what is on the screen is read from the history, at most once a second, and less often when that takes long. Rows keep their order while the pointer is on them.
+**What is shown.** Only what is on the screen is read from the history, at most once a second, and less often when that takes long, but at least every ten seconds. Rows keep their order while the pointer is on them.
 
 ## Threats
 

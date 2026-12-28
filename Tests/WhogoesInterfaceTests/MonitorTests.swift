@@ -144,6 +144,12 @@ struct MonitorTests {
     }
   }
 
+  @Test func a_slow_history_never_stops_the_window() {
+    #expect(Monitor.pause(after: .milliseconds(1), least: .seconds(1.5)) == .seconds(1.5))
+    #expect(Monitor.pause(after: .milliseconds(100), least: .seconds(1.5)) == .seconds(4))
+    #expect(Monitor.pause(after: .seconds(2), least: .seconds(1.5)) == .seconds(10))
+  }
+
   /// An alarm that was called off once woke the loop, which called off the next one, and so on without a rest.
   @Test func rests_between_two_looks() async throws {
     let script = Script([])

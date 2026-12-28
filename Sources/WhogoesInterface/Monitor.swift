@@ -176,12 +176,15 @@ package final class Monitor {
     guard !places.isEmpty, nextLoad.map({ ContinuousClock.now >= $0 }) ?? true else { return }
     let began = ContinuousClock.now
     await load(at: now)
-    // A long history takes longer to read, and is then read less often.
-    let took = began.duration(to: .now)
-    let pause = took * Self.rest
     // A table takes more to draw than the panel, so the window follows every second look.
     let least = places.contains(.window) ? shown * 3 / 2 : .zero
-    nextLoad = .now + max(pause, least)
+    nextLoad = .now + Self.pause(after: began.duration(to: .now), least: least)
+  }
+
+  /// A long history takes longer to read, and is then read less often. But a busy Mac is when somebody looks, so the
+  /// window never stands still for long.
+  package static func pause(after took: Duration, least: Duration) -> Duration {
+    max(min(took * rest, .seconds(10)), least)
   }
 
   /// A few at a time, and only while somebody looks.
