@@ -60,7 +60,6 @@ whogoes watch
 - Addresses, not names. macOS keeps the name that a program asked for and tells it only to its own programs. Beside each address stands its owner and the country where that is registered, from a table in the application. The machine can stand somewhere else.
 - A program that sends to many addresses from one socket, as DNS does, is shown with an unknown address.
 - An amount that macOS does not tell is shown as unknown, not as zero.
-- Tried on macOS 15.8, 26.7, 27.0 and 27.3.
 
 Three parts of macOS that it uses are not documented by Apple, so a new version can take them away. whogoes goes on without each of them, and gets less exact:
 
