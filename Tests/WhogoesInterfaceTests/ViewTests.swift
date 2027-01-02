@@ -78,6 +78,19 @@ struct ViewTests {
     #expect(table.selectedRowIndexes == [0])
   }
 
+  @Test func the_narrowest_window_shows_amounts_and_time_without_scrolling() async throws {
+    let monitor = try await Made.monitor()
+    let shown = MonitorWindow(monitor: monitor, actions: Made.actions, words: Made.words)
+    let window = shown.window
+    window.setContentSize(CGSize(width: 720, height: 400))
+    try Pictures.draw(window, "narrow", isDark: false)
+    let table = try #require(window.contentView.flatMap(table))
+    let seen = try #require(table.enclosingScrollView?.contentView.bounds.width)
+    let last = table.rect(ofColumn: 4)
+    #expect(table.tableColumns[4].title == "Last Seen")
+    #expect(last.maxX <= seen, "\(last.maxX) of \(seen)")
+  }
+
   @Test func the_table_is_reached_with_the_tab_key() async throws {
     let monitor = try await Made.monitor()
     let shown = MonitorWindow(monitor: monitor, actions: Made.actions, words: Made.words)

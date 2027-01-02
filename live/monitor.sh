@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Installs the disk image on a worker of GitHub, uses it without any right, and compares it with what really happened.
+# Installs the disk image on a Mac that is thrown away afterwards, uses it without any right, and compares it with what really happened.
 if [ "${GITHUB_ACTIONS:-}" != true ]; then
-  echo "live tests install the application, so they only run on a worker of GitHub" >&2
+  echo "live tests install the application, so they only run on a Mac that is thrown away afterwards" >&2
   exit 2
 fi
 
@@ -242,7 +242,7 @@ if grep -q whogoes "$out/question.txt"; then
   "$app" programs --search newcomer
   check "a message names the new program" "$(holds grep -q newcomer "$out/message.txt")"
 else
-  # The workers of GitHub show no messages of any program.
+  # Not every virtual Mac shows messages.
   echo "macOS did not ask, so the message was not tried"
 fi
 check "it still runs after asking and telling" "$(is -n "$(pgrep -x whogoes || true)")"

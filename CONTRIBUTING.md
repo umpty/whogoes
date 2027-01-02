@@ -37,7 +37,7 @@ The side bar is empty in the pictures of the whole window, because only the scre
 
 ## Live tests
 
-`live/monitor.sh` installs the disk image and compares what whogoes says with what was really sent. It runs on a worker of GitHub, in `live.yml`.
+`live/monitor.sh` installs the disk image and compares what whogoes says with what was really sent. It installs the application, so it runs in a virtual Mac that is thrown away afterwards, with `GITHUB_ACTIONS=true` and `RUNNER_TEMP` set.
 
 A package is only passed on after the long run with the window open, in which memory has to stay flat. Without a screen:
 
