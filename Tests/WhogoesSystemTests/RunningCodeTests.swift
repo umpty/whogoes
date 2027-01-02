@@ -138,11 +138,11 @@ struct RunningCodeTests {
   }
 
   @Test func only_an_interpreter_that_is_known_is_believed_about_its_script() async throws {
-    let false_one = try unsigned("python3")
-    let process = try await start(false_one, ["/usr/bin/ssh"])
+    let falseOne = try unsigned("python3")
+    let process = try await start(falseOne, ["/usr/bin/ssh"])
     defer { finish(process) }
     let found = Resolver().find(socket(process, "python3"))
-    #expect(found.program.path == false_one.path)
+    #expect(found.program.path == falseOne.path)
     #expect(found.program.name == "python3")
     #expect(found.program.signer == .nobody)
   }
