@@ -66,6 +66,11 @@ struct ViewTests {
     table.selectRowIndexes([0, 1], byExtendingSelection: false)
     #expect(table.tryToPerform(#selector(NSText.copy(_:)), with: nil))
     #expect(copied == ["198.51.100.7\n203.0.113.140"])
+    let unknown = try #require(texts(table, 0).firstIndex(of: "Unknown address"))
+    table.selectRowIndexes([unknown], byExtendingSelection: false)
+    #expect(table.tryToPerform(#selector(NSText.copy(_:)), with: nil))
+    #expect(copied.count == 1, "a row without an address must leave the clipboard alone")
+    table.selectRowIndexes([0, 1], byExtendingSelection: false)
     monitor.search = "songbird"
     await monitor.load(at: Made.noon)
     try Pictures.draw(window.window, "table", isDark: false)

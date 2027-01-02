@@ -214,15 +214,20 @@ struct PeerTable: NSViewRepresentable {
       places.compactMap { rows[safe: $0]?.peer.peer.address?.description }.joined(separator: "\n")
     }
 
-    private func copyChosen() { copy(addresses(table.selectedRowIndexes)) }
+    private func copyChosen() { copyAddresses(table.selectedRowIndexes) }
 
     /// The row under the pointer, or all chosen ones when it is one of them.
     @objc private func copyClicked() {
       let clicked = table.clickedRow
-      copy(
-        addresses(
-          clicked < 0 || table.selectedRowIndexes.contains(clicked)
-            ? table.selectedRowIndexes : [clicked]))
+      copyAddresses(
+        clicked < 0 || table.selectedRowIndexes.contains(clicked)
+          ? table.selectedRowIndexes : [clicked])
+    }
+
+    /// Rows without an address leave the clipboard as it is.
+    private func copyAddresses(_ places: IndexSet) {
+      let text = addresses(places)
+      if !text.isEmpty { copy(text) }
     }
   }
 }

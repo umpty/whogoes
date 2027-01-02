@@ -49,14 +49,15 @@ open /Applications/whogoes.app
 sleep 4
 osascript -e 'tell application "System Events" to set frontmost of process "whogoes" to true' || true
 printf 'nothing copied' | pbcopy
-for _ in 1 2 3 4 5; do
-  osascript -e 'tell application "System Events" to key code 48' || true
-  sleep 1
+osascript -e 'tell application "System Events" to key code 48' || true
+sleep 1
+# The first rows can be ones without an address, which copy nothing. The arrow key goes on to the next.
+for _ in $(seq 20); do
   osascript -e 'tell application "System Events" to keystroke "c" using command down' || true
   sleep 1
-  echo "tab, then copy: $(pbpaste | head -c 40)"
-  if [ -n "$(pbpaste)" ] && [ "$(pbpaste)" != "nothing copied" ]; then break; fi
-  printf 'nothing copied' | pbcopy
+  if [ "$(pbpaste)" != "nothing copied" ]; then break; fi
+  osascript -e 'tell application "System Events" to key code 125' || true
+  sleep 1
 done
 echo "copied: $(pbpaste | head -c 80)"
 check "the tab key leads to the table, and copy takes its addresses" "$(holds grep -Eq '^[0-9a-f.:]+' <<< "$(pbpaste | head -1)")"
@@ -228,9 +229,9 @@ swiftc -swift-version 5 -suppress-warnings live/messages.swift -o "$RUNNER_TEMP/
 "$RUNNER_TEMP/messages" allow > "$out/question.txt" 2>&1 || true
 cat "$out/question.txt"
 sleep 3
-cp /usr/bin/curl "$out/newcomer"
-codesign --force --sign - "$out/newcomer" 2> /dev/null
-"$out/newcomer" --silent --output /dev/null --max-time 10 https://example.com || true
+# A program of our own: a copy of one of the system is not allowed to start on macOS 15.
+cp "$RUNNER_TEMP/download" "$out/newcomer"
+"$out/newcomer" 1000 > /dev/null 2>&1 &
 for _ in $(seq 25); do
   sleep 1
   "$RUNNER_TEMP/messages" > "$out/message.txt" 2>&1 || true
