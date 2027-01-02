@@ -71,7 +71,7 @@ wire_before=$(wire)
 
 size=20000000
 curl --silent --fail --output "$out/file" --write-out '%{remote_ip} %{size_download}\n' \
-  "https://speed.cloudflare.com/__down?bytes=$size" | tee "$out/curl.txt"
+  --range "0-$((size - 1))" https://nbg1-speed.hetzner.com/100MB.bin | tee "$out/curl.txt"
 rm "$out/file"
 curl --silent --output /dev/null --max-time 10 https://example.com || true
 sleep 12
