@@ -6,8 +6,8 @@ package struct Undocumented: Sendable {
   package var statistics = true
   /// The call that names the application behind a service. Without it the process that started another one is named.
   package var responsible = true
-  /// The call that tells who signed a running process. Without it only the file is checked, so a program whose file is
-  /// gone has an unknown signature.
+  /// The call that tells which code a process runs, and who signed it. Without it a process can only be asked while it
+  /// runs, so one that ended at once has an unknown signature.
   package var signer = true
 
   package init(statistics: Bool = true, responsible: Bool = true, signer: Bool = true) {

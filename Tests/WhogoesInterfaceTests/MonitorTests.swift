@@ -243,7 +243,7 @@ struct MonitorTests {
     let quic = Peer(address: nil, port: 443, transport: .udp)
     #expect(Words.port(quic) == "443 QUIC")
     #expect(Words.port(Peer(address: nil, port: 9999, transport: .udp)) == "9999 UDP")
-    #expect(Words.sight(.ownPrograms) == "System programs unknown")
+    #expect(Words.sight(.partly) == "Not all programs seen")
     #expect(Words.sight(.everything) == nil)
     let speeds: [(Double, String)] = [
       (0, "0 KB/s"), (52, "0 KB/s"), (999, "1 KB/s"), (12_400, "12 KB/s"), (999_400, "999 KB/s"),

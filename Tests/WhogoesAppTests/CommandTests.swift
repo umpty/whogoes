@@ -31,6 +31,24 @@ struct CommandTests {
     )
   }
 
+  @Test func what_cannot_be_seen_is_written_as_a_number() throws {
+    let written = Output.escaped("{\"a\":\"x\\u{202e}y\u{202e}z\u{e0001}?\"}")
+    #expect(written == "{\"a\":\"x\\u{202e}y\\u202ez\\udb40\\udc01?\"}")
+  }
+
+  @Test func lines_that_could_not_be_read_are_told_beside_the_list() async throws {
+    try await fill()
+    let history = try History(
+      file: home.appending(path: "Library/Application Support/Whogoes/history.sqlite"))
+    #expect(try run("programs").error.isEmpty)
+    try await history.note(unread: 2, at: Date())
+    for command in ["programs", "connections"] {
+      let result = try run(command, "--json")
+      #expect(result.error.contains("2 lines of nettop could not be read"))
+      #expect(result.output.hasPrefix("{"))
+    }
+  }
+
   private func fill() async throws {
     let history = try History(
       file: home.appending(path: "Library/Application Support/Whogoes/history.sqlite"))

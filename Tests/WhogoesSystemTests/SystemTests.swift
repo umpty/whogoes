@@ -4,13 +4,16 @@ import WhogoesCore
 import WhogoesSystem
 
 struct SystemTests {
+  /// As if the file at `path` was running.
   private func socket(_ name: String, path: String?, starter: String? = nil, process: Int32 = 4)
     -> RawSocket
   {
-    RawSocket(
+    let hash = path.flatMap { Signatures.hashes(of: $0).first }
+    let code = RawSocket.Code(hash: hash, signer: hash == nil ? .nobody : .unknown)
+    return RawSocket(
       id: name, process: process, name: name, transport: .tcp, local: .init(address: nil, port: 1),
       remote: .init(address: Address("203.0.113.1"), port: 443), isListening: false, amount: nil,
-      isOlder: false, origin: .init(path: path, starter: starter))
+      isOlder: false, origin: .init(path: path, starter: starter, code: code))
   }
 
   @Test func a_command_of_macos_is_signed_by_apple() {
@@ -79,17 +82,26 @@ struct SystemTests {
     #expect(resolver.find(socket("curl", path: file.path), at: now + 60).program.signer == .apple)
   }
 
+  @Test func a_name_in_place_of_a_signature_proves_nothing() {
+    var gone = socket("tool", path: "/usr/bin/curl")
+    gone.origin = .init(path: "/usr/bin/curl", starter: nil, code: .init(hash: [1, 2, 3]))
+    #expect(Resolver().find(gone).program.signer == .unknown)
+    #expect(Resolver().find(gone).program.id == "unknown:/usr/bin/curl")
+  }
+
   @Test func what_the_kernel_checked_counts_when_the_file_is_gone() {
     var gone = socket("tool", path: "/nowhere/versions/2.1.353")
     gone.origin = .init(
       path: "/nowhere/versions/2.1.353", starter: nil,
-      kernel: .developer(team: "ABCDE12345", name: nil))
+      code: .init(hash: [1], signer: .developer(team: "ABCDE12345", name: nil)))
     #expect(Resolver().find(gone).program.signer == .developer(team: "ABCDE12345", name: nil))
   }
 
   @Test func a_script_is_the_program_and_its_interpreter_is_the_way() {
     var python = socket("python3", path: "/usr/bin/python3")
-    python.origin = .init(path: "/usr/bin/python3", starter: nil, script: "/opt/work/fetch.py")
+    python.origin = .init(
+      path: "/usr/bin/python3", starter: nil, script: "/opt/work/fetch.py",
+      code: .init(signer: .apple))
     let found = Resolver().find(python)
     #expect(found.program.name == "fetch.py")
     #expect(found.program.path == "/opt/work/fetch.py")
@@ -114,7 +126,7 @@ struct SystemTests {
       origin = Processes.origin(of: process.processIdentifier)
     }
     #expect(origin.script == file.resolvingSymlinksInPath().path)
-    #expect(origin.kernel == .apple)
+    #expect(origin.code.signer == .apple)
   }
 
   @Test func homebrew_is_a_place_with_a_receipt() throws {
@@ -194,13 +206,13 @@ struct SystemTests {
     while origin.path != "/bin/cat" {
       origin = Processes.origin(of: process.processIdentifier, using: none)
     }
-    #expect(origin.kernel == .unknown)
+    #expect(origin.code.hash == nil)
     // The parent, which is this test.
     #expect(origin.starter == Processes.path(of: ProcessInfo.processInfo.processIdentifier))
     var seen = socket("cat", path: nil, process: process.processIdentifier)
     seen.origin = origin
     #expect(Resolver(using: none).find(seen).program.signer == .apple)
-    #expect(Processes.origin(of: process.processIdentifier).kernel == .apple)
+    #expect(Processes.origin(of: process.processIdentifier).code.signer == .apple)
   }
 
   /// Each look starts a program and reads its pipe. Files that stay open would add up for as long as whogoes runs.

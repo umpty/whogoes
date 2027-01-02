@@ -1,3 +1,4 @@
+import Darwin
 package import Foundation
 package import WhogoesCore
 
@@ -8,11 +9,30 @@ package final class Resolver {
     package let via: String?
   }
 
-  /// Which file it was, so that a program that was replaced is looked at again.
+  /// What a finding is about, so that a program that was replaced is looked at again. An application is looked at
+  /// through the files that its signature begins with.
   private struct File: Hashable {
     let path: String
+    let marks: [Mark]
+  }
+
+  /// The date of the content can be set by anybody. The one of the change cannot.
+  private struct Mark: Hashable {
+    let device: Int32
     let number: UInt64
-    let changed: Date?
+    let size: Int64
+    let changed: [Int]
+
+    init?(_ path: String) {
+      var facts = stat()
+      // SAFETY: the call fills the structure, and it is only used after that.
+      guard unsafe stat(path, &facts) == 0 else { return nil }
+      device = facts.st_dev
+      number = facts.st_ino
+      size = facts.st_size
+      let (content, change) = (facts.st_mtimespec, facts.st_ctimespec)
+      changed = [content.tv_sec, content.tv_nsec, change.tv_sec, change.tv_nsec]
+    }
   }
 
   private struct Known {
@@ -33,6 +53,10 @@ package final class Resolver {
   private var known: [Int32: Known] = [:]
   private var signatures: [File: Look] = [:]
   private var names: [String: String] = [:]
+  /// Code that was once compared with its file. It stays proven when the file is replaced.
+  private var proven: [[UInt8]: Signatures.Finding] = [:]
+  /// Who an application was when its signature was whole, for the moment in which it is being replaced.
+  private var wholes: [String: Signatures.Finding] = [:]
 
   private let parts: Undocumented
 
@@ -57,6 +81,7 @@ package final class Resolver {
   package func keep(only processes: Set<Int32>) {
     known = known.filter { processes.contains($0.key) }
     if signatures.count > Self.most { signatures = [:] }
+    if proven.count > Self.most { proven = [:] }
   }
 
   private func look(_ origin: RawSocket.Origin, process: Int32, name: String, at date: Date)
@@ -64,19 +89,17 @@ package final class Resolver {
   {
     guard let path = origin.path else {
       let program = Program(
-        name: name.isEmpty ? "Process \(process)" : name, path: nil, signer: origin.kernel,
+        name: name.isEmpty ? "Process \(process)" : name, path: nil, signer: .unknown,
         identifier: nil)
       return Found(program: program, via: nil)
     }
-    var own = program(at: path, kernel: origin.kernel, date)
-    let starter = origin.starter.map { program(at: $0, kernel: .unknown, date) }
-    if let script = origin.script {
-      let interpreter = own.name
-      own = Program(
-        name: Self.name(of: script), path: script,
-        signer: Self.isHomebrew(script) ? .homebrew : .nobody,
-        identifier: nil)
-      return Found(program: own, via: interpreter)
+    let own = program(at: path, origin.code, date)
+    let starter = origin.starter.map { program(at: $0, origin.starterCode, date) }
+    // What a program says about its arguments counts only when it really is an interpreter.
+    if let script = origin.script, own.signer.isProven || own.signer == .homebrew {
+      let program = Program(
+        name: Self.name(of: script), path: script, signer: .nobody, identifier: nil)
+      return Found(program: program, via: own.name)
     }
     guard let starter, starter.id != own.id else { return Found(program: own, via: nil) }
     // A service of macOS that works for an application, such as the one that loads its pages.
@@ -98,34 +121,46 @@ package final class Resolver {
     return "\(path[..<end]).app"
   }
 
-  private func program(at path: String, kernel: Signer, _ date: Date) -> Program {
-    guard let place = Self.application(of: path) else {
-      return program(place: path, finding: settle(finding(of: path, date), kernel, path))
-    }
-    let whole = finding(of: place, date)
-    // Something that others put into an application does not speak for it.
-    if case .developer(let team, _) = kernel, let owner = whole.signer.team, owner != team {
-      return program(place: path, finding: settle(finding(of: path, date), kernel, path))
-    }
-    return program(place: place, finding: settle(whole, kernel, place))
+  private func program(at path: String, _ code: RawSocket.Code, _ date: Date) -> Program {
+    let own = judge(code, at: path, date)
+    guard let place = Self.application(of: path) else { return program(place: path, finding: own) }
+    var whole = label(finding(of: place, date), place)
+    if whole.isFinal { wholes[place] = whole } else { whole = wholes[place] ?? whole }
+    // Something that others put into an application, or that was changed, does not speak for it.
+    return Self.isOne(own.signer, with: whole.signer)
+      ? program(place: place, finding: whole) : program(place: path, finding: own)
   }
 
-  /// A file that is gone or half replaced says nothing about the process that still runs. The kernel does.
-  private func settle(_ found: Signatures.Finding, _ kernel: Signer, _ path: String)
-    -> Signatures.Finding
-  {
-    switch found.signer {
-    case .unknown, .broken:
-      guard kernel != .unknown else { return found }
-      if case .developer(let team, _) = kernel {
-        return .init(
-          signer: .developer(team: team, name: names[team]), identifier: found.identifier)
-      }
-      return .init(signer: kernel, identifier: found.identifier)
-    case .nobody where Self.isHomebrew(path):
-      return .init(signer: .homebrew, identifier: found.identifier)
-    default: return found
+  private static func isOne(_ helper: Signer, with application: Signer) -> Bool {
+    switch helper {
+    case .unknown, .broken: false
+    default:
+      helper == application || (helper.team != nil && helper.team == application.team)
     }
+  }
+
+  /// Who signed the code that runs. The file at its path may be another one by now, so it only counts when it has the
+  /// hash that the kernel names. In every other case the kernel itself has to know, or nobody does.
+  private func judge(_ code: RawSocket.Code, at path: String, _ date: Date) -> Signatures.Finding {
+    let hash = code.hash ?? (code.signer == .nobody ? nil : code.process.flatMap(Signatures.hash))
+    if let hash, let known = proven[hash] { return known }
+    let file = finding(of: path, date)
+    if let hash, file.hashes.contains(hash) {
+      if file.signer.isProven { proven[hash] = file }
+      return label(file, path)
+    }
+    switch code.signer {
+    case .nobody where file.signer == .nobody: return label(file, path)
+    case .developer(let team, _):
+      return .init(signer: .developer(team: team, name: names[team]), identifier: code.identifier)
+    case .apple, .store: return .init(signer: code.signer, identifier: code.identifier)
+    default: return .init(signer: .unknown, identifier: nil)
+    }
+  }
+
+  private func label(_ found: Signatures.Finding, _ path: String) -> Signatures.Finding {
+    found.signer == .nobody && Self.isHomebrew(path)
+      ? .init(signer: .homebrew, identifier: found.identifier) : found
   }
 
   private func program(place: String, finding: Signatures.Finding) -> Program {
@@ -158,14 +193,19 @@ package final class Resolver {
     return FileManager.default.fileExists(atPath: "\(folder)/INSTALL_RECEIPT.json")
   }
 
+  private static func parts(of path: String) -> [String] {
+    guard path.hasSuffix(".app") else { return [path] }
+    let inner = "\(path)/Contents"
+    let facts = NSDictionary(contentsOfFile: "\(inner)/Info.plist")
+    let main = facts?["CFBundleExecutable"] as? String ?? ""
+    return [
+      path, "\(inner)/Info.plist", "\(inner)/_CodeSignature/CodeResources",
+      "\(inner)/MacOS/\(main)",
+    ]
+  }
+
   private func finding(of path: String, _ date: Date) -> Signatures.Finding {
-    let facts = try? FileManager.default.attributesOfItem(atPath: path)
-    // The folder of an application stays the same when something inside of it is replaced.
-    let inner = try? FileManager.default.attributesOfItem(
-      atPath: "\(path)/Contents/_CodeSignature/CodeResources")
-    let file = File(
-      path: path, number: (facts?[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0,
-      changed: (inner ?? facts)?[.modificationDate] as? Date)
+    let file = File(path: path, marks: Self.parts(of: path).compactMap(Mark.init))
     if let look = signatures[file],
       look.finding.isFinal || date.timeIntervalSince(look.date) < Self.again
     {

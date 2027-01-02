@@ -13,16 +13,16 @@ struct PeerTable: NSViewRepresentable {
   let copy: (String) -> Void
 
   enum Column: String, CaseIterable {
-    case address, program, owner, port, received, sent, last, first
+    case address, program, received, sent, last, owner, port, first
 
     var width: (least: CGFloat, usual: CGFloat) {
       switch self {
-      case .address: (112, 168)
+      case .address: (108, 168)
       case .program: (72, 136)
       case .owner: (72, 152)
       case .port: (72, 88)
-      case .received, .sent: (72, 76)
-      case .last, .first: (72, 104)
+      case .received, .sent: (60, 76)
+      case .last, .first: (80, 104)
       }
     }
 
@@ -105,12 +105,29 @@ struct PeerTable: NSViewRepresentable {
       item.target = self
       menu.addItem(item)
       table.menu = menu
-      let scroll = NSScrollView()
+      table.intercellSpacing.width = Theme.Space.medium
+      let scroll = FittingScroll()
+      scroll.fit = { [weak self] in self?.fit($0) }
       scroll.documentView = table
       scroll.hasVerticalScroller = true
       scroll.hasHorizontalScroller = true
       scroll.autohidesScrollers = true
       return scroll
+    }
+
+    /// In a narrow window the columns up to the time shrink, so that the amounts need no scrolling.
+    private func fit(_ room: CGFloat) {
+      let shown = Array(zip(table.tableColumns, Column.allCases).prefix { $0.1 != .owner })
+      guard let end = shown.indices.last else { return }
+      let taken = shown.reduce(0) { $0 + $1.0.width }
+      let free = room - (table.rect(ofColumn: end).maxX - taken) - Theme.Space.small
+      let least = shown.reduce(0) { $0 + $1.1.width.least }
+      let usual = shown.reduce(0) { $0 + $1.1.width.usual }
+      let share = min(1, max(0, (free - least) / (usual - least)))
+      for (made, column) in shown {
+        made.width = (column.width.least + share * (column.width.usual - column.width.least))
+          .rounded(.down)
+      }
     }
 
     func update(_ latest: [PeerRow], showsProgram: Bool, words: Words) {
@@ -214,22 +231,49 @@ struct PeerTable: NSViewRepresentable {
       places.compactMap { rows[safe: $0]?.peer.peer.address?.description }.joined(separator: "\n")
     }
 
-    private func copyChosen() { copy(addresses(table.selectedRowIndexes)) }
+    private func copyChosen() { copyAddresses(table.selectedRowIndexes) }
 
     /// The row under the pointer, or all chosen ones when it is one of them.
     @objc private func copyClicked() {
       let clicked = table.clickedRow
-      copy(
-        addresses(
-          clicked < 0 || table.selectedRowIndexes.contains(clicked)
-            ? table.selectedRowIndexes : [clicked]))
+      copyAddresses(
+        clicked < 0 || table.selectedRowIndexes.contains(clicked)
+          ? table.selectedRowIndexes : [clicked])
+    }
+
+    /// Rows without an address leave the clipboard as it is.
+    private func copyAddresses(_ places: IndexSet) {
+      let text = addresses(places)
+      if !text.isEmpty { copy(text) }
     }
   }
 }
 
-private final class CopyingTable: NSTableView {
+/// Says when the room for the table gets another width, and only then, so that a column that the user sized stays.
+private final class FittingScroll: NSScrollView {
+  var fit: (CGFloat) -> Void = { _ in }
+  private var fitted: CGFloat = 0
+
+  override func tile() {
+    super.tile()
+    let width = contentView.bounds.width
+    guard width > 0, width != fitted else { return }
+    fitted = width
+    fit(width)
+  }
+}
+
+final class CopyingTable: NSTableView {
   var copies: () -> Void = {}
   @objc func copy(_ sender: Any?) { copies() }
+
+  /// With the tab key, nobody would see without a chosen row where the keys go. A click chooses its own.
+  override func becomeFirstResponder() -> Bool {
+    if NSApp?.currentEvent?.type == .keyDown, selectedRow < 0, numberOfRows > 0 {
+      selectRowIndexes([max(0, row(at: visibleRect.origin))], byExtendingSelection: false)
+    }
+    return super.becomeFirstResponder()
+  }
 }
 
 /// One line of text, with a symbol or a quiet word behind it.

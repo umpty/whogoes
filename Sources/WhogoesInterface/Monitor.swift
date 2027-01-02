@@ -58,6 +58,9 @@ package final class Monitor {
   package private(set) var rate = Rate()
   package private(set) var sight = Sight.starting
   package private(set) var problem: String?
+  package private(set) var unread = 0
+  /// Whether a history was put aside, since the start.
+  package private(set) var wasDamaged = false
   package private(set) var hasLoaded = false
   /// While the pointer is on a list, its rows stay where they are.
   package var isPointed = false { didSet { if isPointed != oldValue { arrange() } } }
@@ -141,6 +144,7 @@ package final class Monitor {
   package func tick(at now: Date) async {
     let watched = await watching.take(at: now)
     if sight != watched.sight { sight = watched.sight }
+    if unread != watched.unread { unread = watched.unread }
     open = watched.open
     let added = watched.entries.reduce(Amount.zero) { $0 + $1.amount }
     speedometer.add(added, at: now)
@@ -155,7 +159,8 @@ package final class Monitor {
     waiting = []
     do {
       let news = try await history.record(batch)
-      await tell(news, about: batch, at: now)
+      if watched.unread > 0 { try await history.note(unread: watched.unread, at: now) }
+      await tell(news, at: now)
       if lastRemoval.map({ now.timeIntervalSince($0) > 3600 }) ?? true {
         try await history.remove(before: now - Double(keeps().rawValue) * 86400)
         lastRemoval = now
@@ -166,6 +171,7 @@ package final class Monitor {
       waiting = batch + waiting
       if waiting.count > 10_000 { waiting.removeFirst(waiting.count - 10_000) }
     }
+    if !wasDamaged, await history.wasDamaged { wasDamaged = true }
     if places.contains(.window), let lookUp, naming == nil {
       // Beside the watching, because a resolver that does not answer takes half a minute.
       naming = Task {
@@ -208,10 +214,10 @@ package final class Monitor {
   /// Gets what is worth a message, when the user wants messages.
   @ObservationIgnored package var notify: ((Notice) -> Void)?
 
-  private func tell(_ news: News, about entries: [Entry], at now: Date) async {
-    guard let notify, !news.programs.isEmpty else { return }
+  private func tell(_ news: News, at now: Date) async {
+    guard let notify, news != News() else { return }
     let began = (try? await history.began()) ?? nil
-    if let notice = Notice(news, entries: entries, began: began, now: now) { notify(notice) }
+    if let notice = Notice(news, began: began, now: now) { notify(notice) }
   }
 
   private func reload() {

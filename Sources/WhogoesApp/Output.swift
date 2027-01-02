@@ -27,12 +27,30 @@ enum Output {
     }
   }
 
+  /// JSON lets characters through that nobody sees and that turn the text around in a terminal. Written as numbers they
+  /// are still the same to a program.
+  static func escaped(_ json: String) -> String {
+    var result = ""
+    for scalar in json.unicodeScalars {
+      if String(scalar).printable == String(scalar) {
+        result.unicodeScalars.append(scalar)
+      } else {
+        for unit in String(scalar).utf16 {
+          let digits = String(unit, radix: 16)
+          result += "\\u" + String(repeating: "0", count: 4 - digits.count) + digits
+        }
+      }
+    }
+    return result
+  }
+
   static func json(_ records: [some Encodable]) throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
     encoder.dateEncodingStrategy = .iso8601
     for record in records {
-      try FileDescriptor.standardOutput.writeAll(encoder.encode(record) + Data("\n".utf8))
+      let line = String(decoding: try encoder.encode(record), as: UTF8.self)
+      try FileDescriptor.standardOutput.writeAll("\(escaped(line))\n".utf8)
     }
   }
 }

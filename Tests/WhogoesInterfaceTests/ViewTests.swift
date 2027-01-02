@@ -62,15 +62,61 @@ struct ViewTests {
     let table = try #require(window.window.contentView.flatMap(table))
     #expect(table.numberOfRows == Made.day.count)
     table.sortDescriptors = [NSSortDescriptor(key: "received", ascending: false)]
-    #expect(texts(table, 4).prefix(2) == ["1.8 GB", "312 MB"])
+    #expect(texts(table, 2).prefix(2) == ["1.8 GB", "312 MB"])
     table.selectRowIndexes([0, 1], byExtendingSelection: false)
     #expect(table.tryToPerform(#selector(NSText.copy(_:)), with: nil))
     #expect(copied == ["198.51.100.7\n203.0.113.140"])
+    let unknown = try #require(texts(table, 0).firstIndex(of: "Unknown address"))
+    table.selectRowIndexes([unknown], byExtendingSelection: false)
+    #expect(table.tryToPerform(#selector(NSText.copy(_:)), with: nil))
+    #expect(copied.count == 1, "a row without an address must leave the clipboard alone")
+    table.selectRowIndexes([0, 1], byExtendingSelection: false)
     monitor.search = "songbird"
     await monitor.load(at: Made.noon)
     try Pictures.draw(window.window, "table", isDark: false)
     #expect(texts(table, 1) == ["Songbird Station"])
     #expect(table.selectedRowIndexes == [0])
+  }
+
+  @Test func the_narrowest_window_shows_amounts_and_time_without_scrolling() async throws {
+    let monitor = try await Made.monitor()
+    let shown = MonitorWindow(monitor: monitor, actions: Made.actions, words: Made.words)
+    let window = shown.window
+    window.setContentSize(CGSize(width: 720, height: 400))
+    try Pictures.draw(window, "narrow", isDark: false)
+    let table = try #require(window.contentView.flatMap(table))
+    let seen = try #require(table.enclosingScrollView?.contentView.bounds.width)
+    let last = table.rect(ofColumn: 4)
+    #expect(table.tableColumns[4].title == "Last Seen")
+    #expect(last.maxX <= seen, "\(last.maxX) of \(seen)")
+  }
+
+  @Test func the_table_is_reached_with_the_tab_key() async throws {
+    let monitor = try await Made.monitor()
+    let shown = MonitorWindow(monitor: monitor, actions: Made.actions, words: Made.words)
+    let window = shown.window
+    try Pictures.draw(window, "table", isDark: false)
+    let table = try #require(window.contentView.flatMap(table))
+    window.recalculateKeyViewLoop()
+    let list = try #require(window.contentView.flatMap(list))
+    #expect(window.makeFirstResponder(list))
+    var places: [String] = []
+    for _ in 0..<4 {
+      let tab = try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: "\t",
+          charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48))
+      window.sendEvent(tab)
+      try await Task.sleep(for: .milliseconds(20))
+      places.append(window.firstResponder.map { "\(type(of: $0))" } ?? "")
+    }
+    #expect(places.contains("\(type(of: table))"), "\(places)")
+  }
+
+  private func list(_ view: NSView) -> NSView? {
+    if view is NSOutlineView { return view }
+    return view.subviews.lazy.compactMap { list($0) }.first
   }
 
   /// Each new view costs time, and AppKit never gives back all of it.
@@ -104,6 +150,7 @@ struct ViewTests {
   @Test(arguments: [false, true]) func settings(isDark: Bool) throws {
     let defaults = try #require(UserDefaults(suiteName: "whogoes-\(UUID().uuidString)"))
     let preferences = Preferences(defaults: defaults, login: FakeLogin())
-    try Pictures.draw(SettingsView(preferences: preferences) {}, "settings", isDark: isDark)
+    try Pictures.draw(
+      SettingsView(preferences: preferences, owners: "2026-12-28") {}, "settings", isDark: isDark)
   }
 }

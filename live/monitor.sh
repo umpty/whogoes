@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Installs the disk image on a worker of GitHub, uses it without any right, and compares it with what really happened.
+# Installs the disk image on a Mac that is thrown away afterwards, uses it without any right, and compares it with what really happened.
 if [ "${GITHUB_ACTIONS:-}" != true ]; then
-  echo "live tests install the application, so they only run on a worker of GitHub" >&2
+  echo "live tests install the application, so they only run on a Mac that is thrown away afterwards" >&2
   exit 2
 fi
 
@@ -43,9 +43,36 @@ open /Applications/whogoes.app
 sleep 14
 process=$(pgrep -x whogoes)
 
+# Before the first screenshot: the question of macOS about recording the screen takes the keys of the window.
+# The list of SwiftUI keeps the tab key, so the window has to lead it to the table. Copy then has addresses to take.
+open /Applications/whogoes.app
+sleep 4
+osascript -e 'tell application "System Events" to set frontmost of process "whogoes" to true' || true
+printf 'nothing copied' | pbcopy
+osascript -e 'tell application "System Events" to key code 48' || true
+sleep 1
+# The first rows can be ones without an address, which copy nothing. The arrow key goes on to the next.
+for _ in $(seq 20); do
+  osascript -e 'tell application "System Events" to keystroke "c" using command down' || true
+  sleep 1
+  if [ "$(pbpaste)" != "nothing copied" ]; then break; fi
+  osascript -e 'tell application "System Events" to key code 125' || true
+  sleep 1
+done
+echo "copied: $(pbpaste | head -c 80)"
+check "the tab key leads to the table, and copy takes its addresses" "$(holds grep -Eq '^[0-9a-f.:]+' <<< "$(pbpaste | head -1)")"
+osascript -e 'tell application "System Events" to keystroke "w" using command down' || true
+sleep 2
+
+swiftc -swift-version 5 -suppress-warnings live/download.swift -o "$RUNNER_TEMP/download"
+traffic() { "$app" connections --json | jq --slurp 'map(select((.address // "") | test("^(127[.]|::1$)") | not) | .received + .sent) | add // 0'; }
+wire() { netstat -ib -I en0 | awk 'NR == 2 { print $(NF - 4) + $(NF - 1) }'; }
+counted_before=$(traffic)
+wire_before=$(wire)
+
 size=20000000
 curl --silent --fail --output "$out/file" --write-out '%{remote_ip} %{size_download}\n' \
-  "https://speed.cloudflare.com/__down?bytes=$size" | tee "$out/curl.txt"
+  --range "0-$((size - 1))" https://proof.ovh.net/files/100Mb.dat | tee "$out/curl.txt"
 rm "$out/file"
 curl --silent --output /dev/null --max-time 10 https://example.com || true
 sleep 12
@@ -55,6 +82,32 @@ got() { "$app" connections --json | jq --slurp --arg address "$address" 'map(sel
 own=$(got)
 echo "curl got $size bytes of content, whogoes says $own"
 check "a download is counted to within 1 percent" "$(is "$own" -ge "$size" -a "$own" -le $((size / 100 * 101)))"
+
+# URLSession and Safari are not reported by NetworkStatistics, so only nettop knows them.
+"$RUNNER_TEMP/download" "$size" > "$out/session.txt" || true
+cat "$out/session.txt"
+osascript -e 'tell application "Safari" to open location "https://www.wikipedia.org"' || true
+sleep 6
+osascript -e 'tell application "Safari" to open location "https://www.apple.com"' || true
+sleep 8
+osascript -e 'tell application "Safari" to quit' || true
+sleep 12
+"$app" connections --json > "$out/connections.json"
+from() { jq --slurp --arg transport "$1" 'map(select(.program == "download" and .transport == $transport) | .received) | add // 0' "$out/connections.json"; }
+quic_content=$(cut -d ' ' -f 2 "$out/session.txt")
+over_tcp=$(from tcp)
+# The nettop of macOS 15 calls QUIC plain UDP.
+over_quic=$(($(from quic) + $(from udp)))
+echo "URLSession got $size bytes of content over TCP and $quic_content over QUIC, whogoes says $over_tcp and $over_quic"
+check "a download by URLSession is counted to within 1 percent" "$(is "$over_tcp" -ge "$size" -a "$over_tcp" -le $((size / 100 * 101)))"
+check "pages by URLSession over QUIC are counted to within 10 percent" "$(is "$quic_content" -gt 1000000 -a "$over_quic" -ge "$quic_content" -a "$over_quic" -le $((quic_content / 100 * 110 + 30000)))"
+check "Safari is listed" "$(holds jq --slurp --exit-status 'any(((.program // "") + " " + (.path // "") + " " + (.via // "") | test("Safari|WebKit")) and .received > 10000)' "$out/connections.json")"
+counted=$(($(traffic) - counted_before))
+wired=$(($(wire) - wire_before))
+echo "whogoes counted $counted bytes, the interface $wired"
+check "the total is within 10 percent of the counters of the interface" "$(is "$counted" -ge $((wired / 100 * 90)) -a "$counted" -le $((wired / 100 * 102)))"
+check "nothing was left unread" "$(is -z "$("$app" programs 2>&1 > /dev/null | grep 'could not be read' || true)")"
+
 check "programs of the system are listed" "$(holds jq --slurp --exit-status 'any(.path == "/usr/sbin/mDNSResponder")' "$out/connections.json")"
 check "curl is signed by Apple and has its path" "$(holds jq --slurp --exit-status 'any(.program == "curl" and .signer == "apple" and .path == "/usr/bin/curl")' "$out/connections.json")"
 # As root it is a program of somebody else. It has to last longer than the pause between two looks.
@@ -176,9 +229,9 @@ swiftc -swift-version 5 -suppress-warnings live/messages.swift -o "$RUNNER_TEMP/
 "$RUNNER_TEMP/messages" allow > "$out/question.txt" 2>&1 || true
 cat "$out/question.txt"
 sleep 3
-cp /usr/bin/curl "$out/newcomer"
-codesign --force --sign - "$out/newcomer" 2> /dev/null
-"$out/newcomer" --silent --output /dev/null --max-time 10 https://example.com || true
+# A program of our own: a copy of one of the system is not allowed to start on macOS 15.
+cp "$RUNNER_TEMP/download" "$out/newcomer"
+"$out/newcomer" 1000 > /dev/null 2>&1 &
 for _ in $(seq 25); do
   sleep 1
   "$RUNNER_TEMP/messages" > "$out/message.txt" 2>&1 || true
@@ -186,9 +239,10 @@ for _ in $(seq 25); do
 done
 screencapture -x "$out/message.png"
 if grep -q whogoes "$out/question.txt"; then
+  "$app" programs --search newcomer
   check "a message names the new program" "$(holds grep -q newcomer "$out/message.txt")"
 else
-  # The workers of GitHub show no messages of any program.
+  # Not every virtual Mac shows messages.
   echo "macOS did not ask, so the message was not tried"
 fi
 check "it still runs after asking and telling" "$(is -n "$(pgrep -x whogoes || true)")"

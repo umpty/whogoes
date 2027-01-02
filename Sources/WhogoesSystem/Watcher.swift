@@ -2,7 +2,7 @@ import Darwin
 package import Foundation
 package import WhogoesCore
 
-/// Sees every connection of this Mac without any special right.
+/// Sees the connections of this Mac without any special right.
 package actor Watcher: Watching {
   private enum Event: Sendable {
     case statistics(Statistics.Event)
@@ -23,8 +23,8 @@ package actor Watcher: Watching {
   private var began: Date?
   private var lastLook: Date?
   private var hasStatistics = false
-  /// The processes that the framework tells about.
-  private var told: Set<Int32> = []
+  private var overlap = Overlap()
+  private var unread = 0
   /// When all sockets were asked for, until the answer was read. Answers never pile up behind a slow reader.
   private var asked: Date?
   private var task: Task<Void, Never>?
@@ -71,29 +71,27 @@ package actor Watcher: Watching {
     switch event {
     case .statistics(.all(let sockets)):
       (hasStatistics, asked) = (true, nil)
-      told = Set(sockets.map(\.process))
+      for socket in sockets { takeOver(socket) }
       see(sockets, from: "statistics", isAll: true, at: date)
     case .statistics(.changed(let socket)):
-      told.insert(socket.process)
+      takeOver(socket)
       see([socket], from: "statistics", isAll: false, at: date)
     case .statistics(.closed(let socket)):
       see([socket], from: "statistics", isAll: false, at: date)
       ledger.forget(socket.id)
+      overlap.close(socket, at: date)
     case .nettop(let sample?):
       lastSample = date
-      let user = getuid()
-      let sockets = sample.sockets.filter { socket in
-        // The other source tells at once and to the last byte. Mostly about our own programs, and sometimes about one of
-        // somebody else. What it tells is not counted a second time.
-        guard !told.contains(socket.process) else { return false }
-        guard hasStatistics else { return true }
-        // Our own programs are told at once and to the last byte by the other source.
-        return Processes.user(of: socket.process).map { $0 != user } ?? false
-      }
+      unread = sample.unread
+      let sockets = overlap.rest(of: sample.sockets, since: lastLook ?? date)
       see(sockets, from: "nettop", isAll: true, at: date)
       ledger.keep(only: Set(sockets.map(\.id)), of: "nettop")
     case .nettop(nil): break
     }
+  }
+
+  private func takeOver(_ socket: RawSocket) {
+    if let row = overlap.add(socket) { ledger.move(row, to: socket.id) }
   }
 
   private func see(_ sockets: [RawSocket], from source: String, isAll: Bool, at date: Date) {
@@ -134,7 +132,7 @@ package actor Watcher: Watching {
     let sight: Sight =
       if isFresh { .everything } else if waited < Self.patience, lastSample == nil {
         .starting
-      } else { hasStatistics ? .ownPrograms : .nothing }
-    return Watched(entries: ledger.take(), open: ledger.open, sight: sight)
+      } else { hasStatistics ? .partly : .nothing }
+    return Watched(entries: ledger.take(), open: ledger.open, sight: sight, unread: unread)
   }
 }

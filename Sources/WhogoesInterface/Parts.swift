@@ -97,5 +97,8 @@ struct Problem: View {
 
 extension Monitor {
   /// What is wrong, the worst first.
-  var warning: String? { problem ?? Words.sight(sight) }
+  var warning: String? {
+    problem ?? Words.sight(sight) ?? Words.unread(unread)
+      ?? (wasDamaged ? "Damaged history put aside" : nil)
+  }
 }

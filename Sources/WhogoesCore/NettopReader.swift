@@ -14,6 +14,7 @@ package struct NettopReader: Sendable {
     let received: Int
     let sent: Int
     let state: Int?
+    let interface: Int?
   }
 
   private var columns: Columns?
@@ -39,7 +40,8 @@ package struct NettopReader: Sendable {
     if line.first == ",", fields.contains("bytes_in"), fields.contains("bytes_out") {
       columns = Columns(
         count: fields.count, received: fields.firstIndex(of: "bytes_in") ?? 0,
-        sent: fields.firstIndex(of: "bytes_out") ?? 0, state: fields.firstIndex(of: "state"))
+        sent: fields.firstIndex(of: "bytes_out") ?? 0, state: fields.firstIndex(of: "state"),
+        interface: fields.firstIndex(of: "interface"))
       return
     }
     guard !line.isEmpty else { return }
@@ -51,8 +53,17 @@ package struct NettopReader: Sendable {
     let extra = fields.count - columns.count
     let title = fields[...extra].joined(separator: ",")
     let values = Array(fields[extra...])
-    if let (transport, local, remote) = Self.ends(title) {
+    // A program can have a name like a socket. But only sockets have an interface, unless they wait
+    // for anybody.
+    let isPlaced = columns.interface.map { !values[$0].isEmpty } ?? true
+    if let (transport, local, remote) = Self.ends(title),
+      isPlaced || remote == .init(address: nil, port: 0)
+    {
       add(transport, local, remote, title, values, columns)
+    } else if title.contains("<->") {
+      // A socket of a kind that is not known here, or a program whose sockets would count for the one before it.
+      if !isPlaced { process = nil }
+      sample.unread += 1
     } else if let dot = title.lastIndex(of: "."), let id = Int32(title[title.index(after: dot)...])
     {
       process = (id, String(title[..<dot]))
@@ -88,7 +99,8 @@ package struct NettopReader: Sendable {
   /// `tcp4 192.0.2.1:50000<->198.51.100.7:443`, or with dots before the ports in `tcp6`.
   private static func ends(_ title: String) -> (Transport, RawSocket.End, RawSocket.End)? {
     let kinds: [(String, Transport, Character)] = [
-      ("tcp4 ", .tcp, ":"), ("udp4 ", .udp, ":"), ("tcp6 ", .tcp, "."), ("udp6 ", .udp, "."),
+      ("tcp4 ", .tcp, ":"), ("udp4 ", .udp, ":"), ("quic4 ", .quic, ":"),
+      ("tcp6 ", .tcp, "."), ("udp6 ", .udp, "."), ("quic6 ", .quic, "."),
     ]
     guard let (prefix, transport, mark) = kinds.first(where: { title.hasPrefix($0.0) }),
       let middle = title.firstRange(of: "<->"),

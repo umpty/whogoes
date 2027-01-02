@@ -72,6 +72,18 @@ struct Selecting: ParsableArguments {
 
   var start: Date? { since.map { Date(timeIntervalSinceNow: -$0.seconds) } }
 
+  /// To the other output, so that a program that reads the list is not disturbed.
+  func warn(from history: History) async throws {
+    let lines = try await history.unread(since: start)
+    if lines > 0 { try Self.warn(unread: lines) }
+  }
+
+  static func warn(unread lines: Int) throws {
+    try FileDescriptor.standardError.writeAll(
+      "whogoes: \(lines) \(lines == 1 ? "line" : "lines") of nettop could not be read, so connections may be missing\n"
+        .utf8)
+  }
+
   func history() throws -> History {
     guard FileManager.default.fileExists(atPath: History.file.path) else {
       throw Failure(description: "There is no history yet. Start whogoes first")
@@ -87,8 +99,9 @@ struct Programs: AsyncParsableCommand {
   @OptionGroup var selecting: Selecting
 
   func run() async throws {
-    let rows = try await selecting.history().programs(
-      since: selecting.start, search: selecting.search)
+    let history = try selecting.history()
+    try await selecting.warn(from: history)
+    let rows = try await history.programs(since: selecting.start, search: selecting.search)
     if selecting.json {
       try Output.json(rows.map(ProgramRecord.init))
       return
@@ -113,6 +126,7 @@ struct Connections: AsyncParsableCommand {
 
   func run() async throws {
     let history = try selecting.history()
+    try await selecting.warn(from: history)
     let programs = Dictionary(
       try await history.programs(search: selecting.search).map { ($0.id, $0.program) }
     ) { first, _ in first }
@@ -145,6 +159,7 @@ struct Watch: AsyncParsableCommand {
     let watcher = Watcher()
     await watcher.start()
     var told = Sight.starting
+    var unread = 0
     while true {
       try await Task.sleep(for: .seconds(1))
       let watched = await watcher.take(at: Date())
@@ -152,6 +167,8 @@ struct Watch: AsyncParsableCommand {
         try FileDescriptor.standardError.writeAll("whogoes: \(warning)\n".utf8)
       }
       told = watched.sight
+      if watched.unread > unread { try Selecting.warn(unread: watched.unread) }
+      unread = max(unread, watched.unread)
       for entry in watched.entries.sorted(by: { $0.first < $1.first }) where entry.connections > 0 {
         if json {
           try Output.json([ContactRecord(entry)])
@@ -170,7 +187,7 @@ struct Watch: AsyncParsableCommand {
   private static func warning(_ sight: Sight) -> String? {
     switch sight {
     case .starting, .everything: nil
-    case .ownPrograms: "programs of the system cannot be seen"
+    case .partly: "programs of the system and those that use URLSession cannot be seen"
     case .nothing: "connections cannot be seen"
     }
   }

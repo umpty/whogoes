@@ -51,6 +51,18 @@ struct ProgramTests {
       id("/opt/homebrew/Cellar/tool/1.2/bin/tool") != id("/opt/homebrew/Cellar/other/1.2/bin/tool"))
   }
 
+  @Test func outside_an_application_the_path_is_a_part_of_who_it_is() {
+    func id(_ path: String, _ signer: Signer) -> String {
+      Program(name: "tool", path: path, signer: signer, identifier: "example.tool").id
+    }
+    let team = Signer.developer(team: "ABCDE12345", name: "Example Works")
+    #expect(id("/usr/bin/curl", .apple) != id("/tmp/zzz", .apple))
+    #expect(id("/opt/a/tool", team) != id("/opt/b/tool", team))
+    #expect(id("/opt/versions/2.1.353", team) == id("/opt/versions/2.1.354", team))
+    #expect(id("/Applications/A.app", team) == id("/Users/a/A.app", team))
+    #expect(id("/opt/tool", .unknown) != id("/opt/tool", .nobody))
+  }
+
   @Test func only_a_proven_signer_can_be_missed() {
     let one = Signer.developer(team: "A", name: "One")
     #expect(one.isFollowed(by: .developer(team: "A", name: nil)))
