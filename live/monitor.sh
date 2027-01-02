@@ -71,7 +71,7 @@ wire_before=$(wire)
 
 size=20000000
 curl --silent --fail --output "$out/file" --write-out '%{remote_ip} %{size_download}\n' \
-  --range "0-$((size - 1))" https://nbg1-speed.hetzner.com/100MB.bin | tee "$out/curl.txt"
+  --range "0-$((size - 1))" https://proof.ovh.net/files/100Mb.dat | tee "$out/curl.txt"
 rm "$out/file"
 curl --silent --output /dev/null --max-time 10 https://example.com || true
 sleep 12
@@ -95,7 +95,8 @@ sleep 12
 from() { jq --slurp --arg transport "$1" 'map(select(.program == "download" and .transport == $transport) | .received) | add // 0' "$out/connections.json"; }
 quic_content=$(cut -d ' ' -f 2 "$out/session.txt")
 over_tcp=$(from tcp)
-over_quic=$(from quic)
+# The nettop of macOS 15 calls QUIC plain UDP.
+over_quic=$(($(from quic) + $(from udp)))
 echo "URLSession got $size bytes of content over TCP and $quic_content over QUIC, whogoes says $over_tcp and $over_quic"
 check "a download by URLSession is counted to within 1 percent" "$(is "$over_tcp" -ge "$size" -a "$over_tcp" -le $((size / 100 * 101)))"
 check "pages by URLSession over QUIC are counted to within 10 percent" "$(is "$quic_content" -gt 1000000 -a "$over_quic" -ge "$quic_content" -a "$over_quic" -le $((quic_content / 100 * 110 + 30000)))"
@@ -237,6 +238,7 @@ for _ in $(seq 25); do
 done
 screencapture -x "$out/message.png"
 if grep -q whogoes "$out/question.txt"; then
+  "$app" programs --search newcomer
   check "a message names the new program" "$(holds grep -q newcomer "$out/message.txt")"
 else
   # The workers of GitHub show no messages of any program.
